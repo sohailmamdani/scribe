@@ -2,6 +2,42 @@ import XCTest
 @testable import ScribeSharedCore
 
 final class TranscriptionModelPolicyTests: XCTestCase {
+    func testCompletedFallbackDownloadClearsProgressAndIgnoresQueuedCallbacks() {
+        var status = ScribeModelInstallationStatus()
+        let download = status.beginDownload("Preparing reliable background recovery…")
+        status.updateDownload(download, message: "Preparing reliable background recovery… 100%", progress: 1)
+
+        status.update("Transcription model and background recovery ready")
+        XCTAssertNil(status.progress, "A finished installation must hide the keep-open prompt")
+        XCTAssertFalse(status.updateDownload(download, message: "100%", progress: 1))
+        XCTAssertEqual(status.message, "Transcription model and background recovery ready")
+        XCTAssertNil(status.progress)
+    }
+
+    func testLoadingAndFailureDoNotRetainDownloadProgress() {
+        for nextStage in ["Loading private on-device transcription…", "Download interrupted"] {
+            var status = ScribeModelInstallationStatus()
+            let download = status.beginDownload("Installing")
+            status.updateDownload(download, message: "100%", progress: 1)
+            status.update(nextStage)
+            XCTAssertFalse(status.updateDownload(download, message: "100%", progress: 1))
+            XCTAssertEqual(status.message, nextStage)
+            XCTAssertNil(status.progress)
+        }
+    }
+
+    func testRetryRejectsPreviousAttemptProgressButAcceptsCurrentProgress() {
+        var status = ScribeModelInstallationStatus()
+        let oldAttempt = status.beginDownload("Installing")
+        status.update("Resuming")
+        let retry = status.beginDownload("Installing again")
+        XCTAssertFalse(status.updateDownload(oldAttempt, message: "100%", progress: 1))
+        XCTAssertEqual(status.progress, 0)
+        XCTAssertTrue(status.updateDownload(retry, message: "50%", progress: 0.5))
+        XCTAssertEqual(status.progress, 0.5)
+        XCTAssertEqual(status.message, "50%")
+    }
+
     /// `large-v3-v20240930` is the *turbo* release: 4 decoder layers instead
     /// of 32. Decoding is where transcription accuracy lives, so Scribe runs
     /// the full decoder. Base is a CPU-only background recovery path, never the

@@ -1,5 +1,34 @@
 import Foundation
 
+/// Download callbacks are queued onto the main actor and may arrive after the
+/// download has returned, failed, or moved on to a new attempt.
+struct ScribeModelInstallationStatus {
+    private(set) var message = ""
+    private(set) var progress: Double?
+    private var downloadID: UUID?
+
+    mutating func update(_ message: String, progress: Double? = nil) {
+        downloadID = nil
+        self.message = message
+        self.progress = progress.map { max(0, min(1, $0)) }
+    }
+
+    mutating func beginDownload(_ message: String) -> UUID {
+        update(message, progress: 0)
+        let id = UUID()
+        downloadID = id
+        return id
+    }
+
+    @discardableResult
+    mutating func updateDownload(_ id: UUID, message: String, progress: Double) -> Bool {
+        guard downloadID == id else { return false }
+        self.message = message
+        self.progress = max(0, min(1, progress))
+        return true
+    }
+}
+
 enum ScribeModelProfile: String, Equatable, Sendable {
     case highAccuracy
     case backgroundFallback

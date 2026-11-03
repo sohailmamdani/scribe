@@ -102,8 +102,9 @@ final class DictationCoordinator: NSObject, ObservableObject {
 	@Published private(set) var isSessionActive = false
 	@Published private(set) var sessionExpiresAt: Date?
 	@Published private(set) var activeModelName = "Preparing the transcription model"
-	@Published private(set) var modelInstallationProgress: Double?
-	@Published private(set) var modelInstallationMessage = ""
+	@Published private var modelInstallation = ScribeModelInstallationStatus()
+	var modelInstallationProgress: Double? { modelInstallation.progress }
+	var modelInstallationMessage: String { modelInstallation.message }
 	var hasLoadedModel: Bool { whisperKit != nil }
 
     private let logger = Logger(subsystem: "sohail.Scribe.mobile", category: "Dictation")
@@ -892,10 +893,11 @@ final class DictationCoordinator: NSObject, ObservableObject {
 			whisperKit = preparedKit
 			modelProfile = profile
 			activeModelName = profile.displayName
-			modelInstallationProgress = nil
-			modelInstallationMessage = profile == .highAccuracy
+			updateModelPreparationStatus(profile == .highAccuracy
 				? "Transcription model ready"
-				: "Reliable background model ready"
+				: "Reliable background model ready",
+				publishToCurrentRequest: false
+			)
 			return
 		}
 	}
@@ -1034,11 +1036,10 @@ final class DictationCoordinator: NSObject, ObservableObject {
 			let attemptLabel = attempt == 1
 				? ""
 				: " — resuming \(attempt)/\(maximumAttempts)"
-			updateModelPreparationStatus(
+			let downloadID = modelInstallation.beginDownload(
 				profile == .highAccuracy
 					? "Installing the transcription model\(attemptLabel)…"
-					: "Preparing reliable background recovery…",
-				progress: 0
+					: "Preparing reliable background recovery…"
 			)
 
 			do {
@@ -1049,13 +1050,16 @@ final class DictationCoordinator: NSObject, ObservableObject {
 				) { [weak self] progress in
 					let fraction = progress.fractionCompleted
 					Task { @MainActor [weak self] in
+						guard let self else { return }
 						let percent = Int((fraction * 100).rounded())
-						self?.updateModelPreparationStatus(
-							profile == .highAccuracy
-								? "Installing the transcription model… \(percent)%"
-								: "Preparing reliable background recovery… \(percent)%",
+						let message = profile == .highAccuracy
+							? "Installing the transcription model… \(percent)%"
+							: "Preparing reliable background recovery… \(percent)%"
+						guard self.modelInstallation.updateDownload(
+							downloadID, message: message,
 							progress: fraction
-						)
+						) else { return }
+						self.publishStatus(self.isTranscribing ? .transcribing : .preparing, message)
 					}
 				}
 				try Task.checkCancellation()
@@ -1068,10 +1072,21 @@ final class DictationCoordinator: NSObject, ObservableObject {
 					throw DictationError.incompleteModelDownload(invalidComponents)
 				}
 				try markModelDownloaded(profile: profile, folder: folder)
+				updateModelPreparationStatus(
+					profile == .highAccuracy
+						? "Transcription model downloaded"
+						: "Transcription model and background recovery ready",
+					publishToCurrentRequest: false
+				)
 				return folder
 			} catch is CancellationError {
+				updateModelPreparationStatus("Model installation paused", publishToCurrentRequest: false)
 				throw CancellationError()
 			} catch {
+				updateModelPreparationStatus(
+					ScribeModelDownloadPolicy.installationFailureMessage(for: error as NSError),
+					publishToCurrentRequest: false
+				)
 				finalError = error
 				guard attempt < maximumAttempts,
 				      ScribeModelDownloadPolicy.isRetryable(error as NSError) else {
@@ -1315,10 +1330,7 @@ final class DictationCoordinator: NSObject, ObservableObject {
 		progress: Double? = nil,
 		publishToCurrentRequest: Bool = true
 	) {
-		modelInstallationMessage = message
-		if let progress {
-			modelInstallationProgress = max(0, min(1, progress))
-		}
+		modelInstallation.update(message, progress: progress)
 		if publishToCurrentRequest, currentRequestID != nil {
 			publishStatus(isTranscribing ? .transcribing : .preparing, message)
 		}
