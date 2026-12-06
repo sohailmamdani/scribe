@@ -23,6 +23,45 @@ struct KeyboardIntegrationProbe {
         let engine = KeyboardAutocorrectionEngine(words: words, bigrams: bigrams, defaults: defaults)
         await engine.prepare()
 
+        // Coverage beyond the old 20k cutoff, plus current vocabulary supplied
+        // by UITextChecker. A corpus omission must not force an unrelated word.
+        for (typed, expected) in [
+            ("reshedule", "reschedule"), ("reschedulng", "rescheduling"),
+            ("rebootng", "rebooting"), ("synchronzing", "synchronizing"),
+            ("fronend", "frontend"), ("walkthough", "walkthrough")
+        ] {
+            let result = await engine.corrections(
+                for: typed, contextBefore: typed, language: "en-US", evidence: [], includeCompletions: false
+            )
+            precondition(result.first(where: \.automaticallyReplaces)?.text == expected,
+                         "Dictionary coverage: \(typed) -> \(result)")
+        }
+        for (typed, expected) in [
+            ("dictaton", "dictation"), ("backnd", "backend"), ("unmte", "unmute"), ("textng", "texting")
+        ] {
+            let result = await engine.corrections(
+                for: typed, contextBefore: typed, language: "en-US", evidence: [], includeCompletions: false
+            )
+            precondition(result.contains(where: { $0.text == expected }), "Missing alternative: \(typed) -> \(result)")
+            precondition(!result.contains(where: \.automaticallyReplaces), "Ambiguous word replaced: \(typed) -> \(result)")
+        }
+        for word in ["dictation", "reschedule", "rescheduling", "texting", "backend", "frontend",
+                     "onboarding", "walkthrough", "multitasking", "rebooting", "unmute", "unmuted",
+                     "emoji", "emojis", "autocorrect", "github", "tailscale", "async", "brb", "yup", "lol", "nah"] {
+            let result = await engine.corrections(
+                for: word, contextBefore: word, language: "en-US", evidence: [], includeCompletions: false
+            )
+            precondition(!result.contains(where: \.automaticallyReplaces), "Valid vocabulary replaced: \(word)")
+        }
+        let contraction = await engine.corrections(
+            for: "youve", contextBefore: "youve", language: "en-US", evidence: [], includeCompletions: false
+        )
+        precondition(contraction.filter(\.automaticallyReplaces).map(\.text) == ["you've"],
+                     "Contraction must have exactly one automatic replacement: \(contraction)")
+        precondition(words.contains(where: { $0.word == "you've" }) && !words.contains(where: { $0.word == "you'v" }),
+                     "Malformed upstream contraction returned")
+        print("PASS expanded vocabulary, modern system words, ambiguous repairs, and contraction priority")
+
         for (context, expected) in [
             ("teh", "the"), ("bread ans", "and"), ("this is smple", "simple"),
             ("recieve", "receive"), ("definately", "definitely"),

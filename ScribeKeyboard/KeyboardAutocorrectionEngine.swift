@@ -85,6 +85,12 @@ actor KeyboardAutocorrectionEngine {
     /// through `acceptedCorrections`.
     private static let userLexiconFrequency: Int64 = 20_000_000
 
+    // Apple's dictionary contains newer vocabulary absent from the bundled
+    // corpus. Treat an independently recognized suggestion as a moderately common
+    // word, rather than frequency 1, which made it almost impossible to beat
+    // a word that happened to be in the old corpus.
+    private static let systemWordFrequency: Int64 = 5_000_000
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let storedProtected = defaults.stringArray(
@@ -216,7 +222,8 @@ actor KeyboardAutocorrectionEngine {
 
             let isUserWord = userLexiconWords.contains(candidate)
             let frequency = lexicon.frequencies[candidate]
-                ?? (isUserWord ? Self.userLexiconFrequency : 1)
+                ?? (isUserWord ? Self.userLexiconFrequency
+                    : (systemRanks[candidate] != nil ? Self.systemWordFrequency : 1))
 
             return KeyboardCorrectionCandidate(
                 word: candidate,
@@ -276,7 +283,9 @@ actor KeyboardAutocorrectionEngine {
         // a niche bare form (`cant` and `wont` are valid but rarely intended).
         // Rejected corrections still protect the user's explicit choice.
         if let preferredContraction, !isProtected {
-            suggestions.removeAll { $0.text == preferredContraction }
+            suggestions = suggestions.filter { $0.text != preferredContraction }.map {
+                KeyboardCorrection(text: $0.text, automaticallyReplaces: false, isCompletion: $0.isCompletion)
+            }
             suggestions.insert(
                 KeyboardCorrection(
                     text: preferredContraction,

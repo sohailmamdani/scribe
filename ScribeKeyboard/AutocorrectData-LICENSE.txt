@@ -3,12 +3,19 @@ English frequency dictionaries distributed with SymSpell:
 
 https://github.com/wolfgarbe/SymSpell
 
+Pinned upstream revision: 91fe939e9c1259813ee817e95239629c5badf8ec
+Reproduce these files with scripts/build-autocorrect-dictionary.py.
+The script verifies SHA-256 checksums before generating either file.
+
 AutocorrectBigrams.txt contains the entries of the upstream bigram dictionary
 (frequency_bigramdictionary_en_243_342.txt) whose both words appear in
-AutocorrectWords.txt — 236,859 of 242,342 pairs — sorted alphabetically.
-AutocorrectWords.txt contains the 20,000 highest-frequency upstream entries
+AutocorrectWords.txt — 242,338 of 242,342 pairs — sorted alphabetically.
+AutocorrectWords.txt contains the 50,000 highest-frequency upstream entries
 plus the upstream contraction supplement, with the UTF-8 byte-order marker
-removed. The retained spelling/frequency data otherwise remains unchanged.
+removed (50,067 entries total). The malformed upstream "you'v" is corrected
+to "you've", preserving its frequency. Entries are sorted by descending
+frequency with alphabetical tie-breaking. Other retained spellings and
+frequencies are unchanged.
 
 MIT License
 
