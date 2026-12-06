@@ -1,6 +1,6 @@
 # Keyboard autocorrect
 
-Build 71 expands the bundled English dictionary from 20,067 to 50,067 words
+Build 71 expands the bundled English dictionary from 20,069 to 50,067 words
 and the two-word context table from 236,859 to 242,338 pairs. This includes
 ordinary vocabulary and inflections previously below the cutoff: dictation,
 texting, reschedule, rescheduling, rebooting, multitasking, and synchronizing.
@@ -27,7 +27,8 @@ Run `python3 scripts/build-autocorrect-dictionary.py`. The generator downloads
 the MIT-licensed SymSpell data at a pinned commit, verifies both SHA-256
 checksums, retains the top 50,000 words plus the upstream contraction
 supplement, fixes the malformed contraction, and filters the bigrams to this
-vocabulary. `--check` verifies reproducibility without changing files;
+vocabulary. Two incidental tail entries in the old extraction (`rasbora` and
+`inhibitive`) fall outside this cutoff and are no longer bundled. `--check` verifies reproducibility without changing files;
 `--source-dir DIRECTORY` uses previously downloaded source files offline.
 The attribution and license are in `ScribeKeyboard/AutocorrectData-LICENSE.txt`.
 
