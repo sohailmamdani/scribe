@@ -286,6 +286,17 @@ final class DictationCoordinator: NSObject, ObservableObject {
         }
     }
 
+    func importKeyboardHistory() {
+        let existing = Set(history.map(\.id))
+        let incoming = KeyboardDictationResultStore().history.filter { !existing.contains($0.id) }
+        guard !incoming.isEmpty else { return }
+        history += incoming.map { HistoryItem(id: $0.id, text: $0.text, createdAt: $0.createdAt) }
+        history = Array(history.sorted { $0.createdAt > $1.createdAt }.prefix(50))
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: "mobile.dictationHistory")
+        }
+    }
+
     func handle(url: URL) async {
         guard url.scheme == "scribe", url.host == "wake" else { return }
         _ = await handlePendingKeyboardRequest()

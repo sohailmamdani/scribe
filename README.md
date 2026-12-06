@@ -33,8 +33,8 @@ If privacy is the reason you're here, Scribe is the right shape for you.
 For the iOS app and keyboard:
 
 - iOS or iPadOS 18 or later.
-- Microphone access in the containing Scribe app.
-- Scribe Keyboard enabled with Full Access. Full Access is used for private App Group communication between the keyboard and Scribe; transcription remains on-device.
+- Microphone and speech recognition access, enabled once in Scribe’s Keyboard Settings.
+- Scribe Keyboard enabled with Full Access. Full Access enables WebKit microphone capture and private App Group communication; transcription remains on-device.
 
 For the Android app and keyboard:
 
@@ -44,17 +44,19 @@ For the Android app and keyboard:
 
 ## iPhone and iPad
 
-The `Scribe iOS` target includes a containing app and an embedded `ScribeKeyboard` extension. From any standard text field, switch to Scribe Keyboard and tap **Dictate**. The keyboard asks iOS to open Scribe, the containing app activates the microphone, and recording continues while you return to the original app. Scribe transcribes and polishes the recording locally and inserts the result at the cursor. On recent iOS versions, you may need to swipe back once after Scribe opens.
+The `Scribe iOS` target includes a containing app and an embedded `ScribeKeyboard` extension. With **Record in Keyboard** enabled (the default), tap **Dictate**, speak, then tap the checkmark without leaving the current app. An embedded WebKit view captures audio and Apple's speech recognizer transcribes it with on-device recognition required. There is no cloud fallback and no idle microphone session. Dictations finish automatically at 55 seconds; dismissing the keyboard cancels capture.
+
+Enable microphone and speech access once in **Scribe → Keyboard Settings → Enable Keyboard Dictation**. If the language's on-device recognizer or WebKit capture is unavailable, the keyboard shows an error and offers **Use Whisper**. Turning off **Record in Keyboard** restores the existing Whisper app-session flow. Whisper still needs an initial app visit and may require swiping back. The two paths use different speech models; the direct path applies Scribe's deterministic text cleanup but does not run its optional language-model refinement. Finished keyboard dictations appear in Scribe's history when the app next becomes active.
 
 The iOS app uses Argmax's compressed Whisper Large-v3 model for High Accuracy transcription. Existing installs can keep dictating with their cached Base model while Large-v3 downloads and prepares; interrupted transfers resume from their partial cache, and Base remains the CPU-only fallback when Core ML rejects a prediction. The keyboard follows the captured iOS four-row key grid, keeps numbers behind `123` and downward-flick alternates, offers ranked correction candidates with one-tap undo, and supports press-and-hold alternates.
 
 To enable the keyboard:
 
-1. Install and open Scribe once so its on-device model can be prepared.
+1. Install and open Scribe. In Keyboard Settings, enable keyboard dictation permissions.
 2. Open Settings → General → Keyboard → Keyboards → Add New Keyboard.
 3. Choose Scribe, then enable **Allow Full Access**.
 
-The handoff through the containing app is required because iOS does not give custom keyboard extensions direct microphone access. See [the iOS architecture](docs/ios-architecture.md) for implementation details.
+Direct keyboard recording uses the same public WebKit capture technique documented for Raycast. It depends on iOS allowing WebKit media capture in extensions; the Whisper app-session path remains available if that changes. See [the iOS architecture](docs/ios-architecture.md) for implementation details.
 
 ## Android
 

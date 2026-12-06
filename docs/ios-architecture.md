@@ -6,7 +6,21 @@ Scribe for iOS is split across three source roots:
 - `ScribeKeyboard`: the `UIInputViewController` keyboard extension. It provides letters, numbers, symbols, dictation controls, state feedback, and cursor insertion through `UITextDocumentProxy`.
 - `ScribeShared`: the small Foundation-only contract compiled into both processes.
 
-## Dictation flow
+## Direct keyboard dictation
+
+`Record in Keyboard` defaults on. `WebAudioCapture` embeds a nonpersistent 1×1 `WKWebView` in the visible keyboard. Bundled inline HTML uses an HTTPS base URL for a secure context; that URL is never fetched. A restrictive content security policy and navigation delegate prevent network content. Only a microphone request from the bundled main frame, during an explicit dictation with Full Access, is granted at the WebKit layer. The system microphone permission still applies.
+
+WebKit captures via `getUserMedia` and sends 16 kHz mono PCM to `DirectKeyboardDictation`. `SFSpeechRecognizer` must report `supportsOnDeviceRecognition`; each request sets `requiresOnDeviceRecognition = true`. Unsupported/offline-unavailable languages fail visibly with an explicit Whisper option, never a server fallback. Permission setup lives in the containing app, reachable through `scribe://keyboard-setup`. Apple Speech uses a different model from Whisper. This path uses deterministic `TranscriptPolisher` cleanup, not `TranscriptRefiner`.
+
+Capture begins only on a tap and stops on finish, cancel, keyboard disappearance, track interruption, or missed native heartbeats. AudioContext creation is deferred until recording. Generation identifiers reject messages and recognition callbacks from cancelled sessions. The stop acknowledgement follows queued PCM before `endAudio`; startup and final recognition have deadlines, and utterances automatically finish at 55 seconds. No raw audio is persisted by this path.
+
+Completed text is saved in a separate App Group result/history namespace so app-owned Whisper status cannot overwrite it. Automatic insertion requires the same known foreground document. Otherwise the keyboard offers an explicit Insert action; the app imports completed keyboard history on activation. Dismissing an active recording cancels it.
+
+This follows the Raycast technique described by [KeyboardKit](https://keyboardkit.com/blog/2026/11/20/raycast-has-solved-keyboard-dictation-without-main-app-round-trip) and adapts [Stephan Cilliers' MIT capture implementation](https://github.com/stephancill/ios-keyboard-dictation); the license is in `docs/licenses`. WebKit capture in keyboard extensions is an OS-dependent capability, so physical-device testing remains necessary. The existing app session is the selectable fallback.
+
+Run `node --test Tests/WebAudioCapture/capture.test.cjs` for the shipped JavaScript's PCM conversion, cancellation while awaiting permission/resume, generation tagging, page dismissal, and heartbeat shutdown checks. Swift tests cover document affinity and durable result recovery. Run `scripts/test-ios-web-capture.sh <simulator-udid>` to load the production page in simulator WebKit and catch navigation or script-loading failures without opening a microphone. Simulator checks do not establish physical-device mic permission inheritance or capture reliability.
+
+## Whisper app-session dictation flow
 
 1. The keyboard writes a pending command into the shared App Group and asks iOS to wake the containing app through `scribe://wake`.
 2. When Scribe becomes active, the containing app consumes the pending command, loads a pinned WhisperKit model if needed, requests microphone access, and begins recording. Upgrades keep cached Base immediately usable while the compressed Large-v3 High Accuracy model installs in parallel. Large-v3 keeps resumable partial files, retries interrupted transfers, prevents auto-lock during the foreground install, and reports network or storage recovery guidance.

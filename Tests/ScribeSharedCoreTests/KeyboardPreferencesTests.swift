@@ -38,7 +38,8 @@ final class KeyboardPreferencesTests: XCTestCase {
             keyPreviewsEnabled: false,
             hapticsEnabled: false,
             doubleSpacePeriodEnabled: false,
-            slideToTypeEnabled: false
+            slideToTypeEnabled: false,
+            recordInKeyboard: false
         )
 
         store.preferences = expected
