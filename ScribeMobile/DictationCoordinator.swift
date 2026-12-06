@@ -95,13 +95,13 @@ final class DictationCoordinator: NSObject, ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var state: ViewState = .preparing
+    @Published private(set) var state: ViewState = .ready
     @Published private(set) var audioLevel: Double = 0
 	@Published private(set) var history: [HistoryItem] = []
 	@Published private(set) var canRetryFailedTranscription = false
 	@Published private(set) var isSessionActive = false
 	@Published private(set) var sessionExpiresAt: Date?
-	@Published private(set) var activeModelName = "Preparing the transcription model"
+	@Published private(set) var activeModelName = "Whisper Large-v3 on this iPhone"
 	@Published private var modelInstallation = ScribeModelInstallationStatus()
 	var modelInstallationProgress: Double? { modelInstallation.progress }
 	var modelInstallationMessage: String { modelInstallation.message }

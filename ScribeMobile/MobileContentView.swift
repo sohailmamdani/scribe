@@ -152,7 +152,7 @@ struct MobileContentView: View {
                     Text(coordinator.activeModelName)
                         .font(.headline)
                     Text(coordinator.modelInstallationMessage.isEmpty
-                         ? "Private, on-device transcription"
+                         ? (coordinator.hasLoadedModel ? "Private, on-device transcription" : "Downloads when you first use Large-v3")
                          : coordinator.modelInstallationMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -193,8 +193,8 @@ struct MobileContentView: View {
                 .font(.headline)
 
             setupRow(1, "Add Scribe Keyboard", "Settings → General → Keyboard → Keyboards")
-            setupRow(2, "Allow Full Access", "Required for dictation and private sharing with Scribe")
-            setupRow(3, "Choose direct dictation", "In Keyboard Settings, enable direct Whisper Base dictation to stay in your current app")
+            setupRow(2, "Allow Full Access", "Required for dictation and communication with Scribe")
+            setupRow(3, "Choose direct dictation", "Choose local Whisper Base or online OpenAI in Keyboard Settings to stay in your current app")
             NavigationLink("Keyboard Dictation Settings") {
                 KeyboardSettingsView().onAppear { coordinator.prepareForKeyboardSetup() }
             }
@@ -248,7 +248,7 @@ struct MobileContentView: View {
         Label {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Private by design").font(.headline)
-                Text("Audio and transcripts stay on this iPhone. The model downloads once, then runs offline.")
+                Text("Local Whisper keeps audio on this iPhone. Online dictation sends recordings through your Scribe service to OpenAI only when you choose that mode.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -299,7 +299,7 @@ struct MobileContentView: View {
     private var heroTitle: String {
         switch coordinator.state {
         case .preparing: "Preparing Scribe"
-        case .ready: "Tap to dictate"
+        case .ready: "Tap to dictate with Large-v3"
         case .recording: "Recording is on"
         case .transcribing: "Polishing your words"
         case .completed: "Ready in the keyboard"
@@ -310,7 +310,7 @@ struct MobileContentView: View {
     private var heroSubtitle: String {
         switch coordinator.state {
         case .preparing: "Downloading or loading the private on-device model"
-        case .ready: "Or open the Scribe keyboard from any text field"
+        case .ready: "For online or local Base dictation, use the Scribe keyboard"
         case .recording: "Swipe right along the bottom edge to return—recording continues"
         case .transcribing: "You can swipe back to the app where you were typing"
         case .completed: "Swipe back; your words will be inserted at the cursor"

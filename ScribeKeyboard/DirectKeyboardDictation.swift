@@ -1,12 +1,14 @@
 import AVFoundation
 import UIKit
 
-/// Capture and Whisper inference both run in WebKit. No speech-recognition
-/// service, server, main-app wake, or native model is used by this path.
+/// WebKit captures audio without foregrounding Scribe. The selected provider is
+/// saved with each recording so retry never silently uploads local-only audio.
 @MainActor
 final class DirectKeyboardDictation {
     let capture = WebAudioCapture()
     private let engine = KeyboardWhisperEngine()
+    private let online = OnlineTranscriptionClient()
+    private var retryID: UUID?
     var onState: ((DictationPhase, String) -> Void)?
     var onLevel: ((Double) -> Void)?
     var onTranscript: ((String, String?) -> Void)?
@@ -23,6 +25,8 @@ final class DirectKeyboardDictation {
         let id: UUID
         let language: String
         let documentID: String?
+        var provider: KeyboardTranscriptionProvider?
+        var effectiveProvider: KeyboardTranscriptionProvider { provider ?? .localWhisper }
     }
     private var metadataURL: URL? { KeyboardWhisperModel.directory?.appendingPathComponent("recording.json") }
     private func audioURL(_ id: UUID) -> URL? {
@@ -38,8 +42,12 @@ final class DirectKeyboardDictation {
     }
     var hasSavedRecording: Bool { savedRecording != nil }
     static var needsSetup: Bool {
-        AVAudioApplication.shared.recordPermission != .granted || !KeyboardWhisperModel.isInstalled
+        AVAudioApplication.shared.recordPermission != .granted ||
+            (SharedKeyboardPreferencesStore().preferences.transcriptionProvider == .openAI
+             ? OnlineDictationCredentialStore.credential == nil : !KeyboardWhisperModel.isInstalled)
     }
+    private var progress: String { (recording?.effectiveProvider ?? .localWhisper).progress }
+
 
     init() {
         capture.onStarted = { [weak self] in
@@ -62,21 +70,30 @@ final class DirectKeyboardDictation {
         engine.attach(to: view)
     }
 
-    func start(language: String, documentID: String?, retry: Bool) {
+    func start(language: String, documentID: String?, retry: Bool, providerOverride: KeyboardTranscriptionProvider? = nil) {
         suspend()
-        if let hostView { capture.attach(to: hostView) }
-        guard KeyboardWhisperModel.isInstalled else {
-            onState?(.failed, "Set up direct Whisper dictation in Scribe’s Keyboard Settings.")
-            return
-        }
-        guard capture.canCapture(), !capture.isCapturing else {
-            onState?(.failed, "Keyboard microphone is getting ready. Tap Retry.")
-            return
-        }
         generation = UUID()
-        if retry, let saved = savedRecording {
+        retryID = retry ? UUID() : nil
+        if retry, var saved = savedRecording {
+            if let providerOverride {
+                saved.provider = providerOverride
+                do {
+                    guard let metadataURL else { throw OnlineTranscriptionClient.Failure(code: "storage_unavailable") }
+                    try JSONEncoder().encode(saved).write(to: metadataURL, options: .atomic)
+                } catch { fail("Could not update the saved recording."); return }
+            }
             recording = saved
             transcribeSavedRecording()
+            return
+        }
+        let provider = SharedKeyboardPreferencesStore().preferences.transcriptionProvider
+        guard provider == .openAI ? OnlineDictationCredentialStore.credential != nil : KeyboardWhisperModel.isInstalled else {
+            fail("Set up dictation in Scribe’s Keyboard Settings.")
+            return
+        }
+        if let hostView { capture.attach(to: hostView) }
+        guard capture.canCapture(), !capture.isCapturing else {
+            fail("Keyboard microphone is getting ready. Tap Retry.")
             return
         }
         guard AVAudioApplication.shared.recordPermission == .granted else {
@@ -89,12 +106,13 @@ final class DirectKeyboardDictation {
         }
         discardSavedRecording()
         let languageCode = Locale(identifier: language).language.languageCode?.identifier ?? "auto"
-        let newRecording = Recording(id: UUID(), language: languageCode, documentID: documentID)
+        let newRecording = Recording(id: UUID(), language: languageCode, documentID: documentID, provider: provider)
         guard let url = audioURL(newRecording.id), let metadataURL else {
             fail("Scribe’s shared storage is unavailable. Enable Full Access and try again.")
             return
         }
         do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data().write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
             file = try FileHandle(forWritingTo: url)
             try JSONEncoder().encode(newRecording).write(to: metadataURL, options: .atomic)
@@ -110,8 +128,8 @@ final class DirectKeyboardDictation {
     func finish() {
         guard generation != nil, !finishing else { return }
         finishing = true
-        onState?(.transcribing, "Transcribing with Whisper Base…")
-        setDeadline(seconds: 180) { $0.fail("Whisper timed out. Your recording is saved; tap Retry.") }
+        onState?(.transcribing, progress)
+        setDeadline(seconds: 180) { $0.fail("Transcription timed out. Your recording is saved; tap Retry.") }
         capture.stop() // The acknowledgement follows all queued audio messages.
     }
 
@@ -155,12 +173,25 @@ final class DirectKeyboardDictation {
         }
         recording = saved
         finishing = true
-        onState?(.transcribing, "Transcribing with Whisper Base…")
-        setDeadline(seconds: 180) { $0.fail("Whisper timed out. Your recording is saved; tap Retry.") }
+        onState?(.transcribing, progress)
+        setDeadline(seconds: 180) { $0.fail("Transcription timed out. Your recording is saved; tap Retry.") }
         inference = Task { [weak self] in
             guard let self else { return }
             do {
-                let raw = try await self.engine.transcribe(audioURL: url, language: saved.language)
+                let raw: String
+                if saved.effectiveProvider == .openAI {
+                    guard let credential = OnlineDictationCredentialStore.credential else {
+                        throw OnlineTranscriptionClient.Failure(code: "unauthorized")
+                    }
+                    raw = try await self.online.transcribe(pcm: Data(contentsOf: url), recordingID: saved.id,
+                                                          language: saved.language, credential: credential, retryID: self.retryID)
+                } else {
+                    guard KeyboardWhisperModel.isInstalled else {
+                        self.fail("Install Whisper Base in Keyboard Settings to transcribe this saved recording locally.")
+                        return
+                    }
+                    raw = try await self.engine.transcribe(audioURL: url, language: saved.language)
+                }
                 guard self.generation == token else { return }
                 let text = TranscriptPolisher.polish(raw)
                 guard !text.isEmpty else {
@@ -173,7 +204,11 @@ final class DirectKeyboardDictation {
                 self.onTranscript?(text, saved.documentID)
             } catch {
                 guard self.generation == token else { return }
-                self.fail("Whisper could not finish. Your recording is saved; tap Retry. " + error.localizedDescription)
+                if let failure = error as? OnlineTranscriptionClient.Failure {
+                    self.fail(failure.localizedDescription)
+                } else {
+                    self.fail("Transcription did not finish. Your recording is saved; tap Retry.")
+                }
             }
         }
     }

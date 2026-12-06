@@ -1,24 +1,82 @@
 import SwiftUI
+import AVFoundation
 
 struct KeyboardSettingsView: View {
     private let store: SharedKeyboardPreferencesStore
     @StateObject private var whisperSetup = KeyboardWhisperSetup()
     @State private var preferences: KeyboardPreferences
+    @State private var setupCode: String
+    @State private var connecting = false
+    @State private var onlineMessage = ""
+    @State private var onlineConnected = OnlineDictationCredentialStore.credential != nil
 
-    init(store: SharedKeyboardPreferencesStore = SharedKeyboardPreferencesStore()) {
+    init(store: SharedKeyboardPreferencesStore = SharedKeyboardPreferencesStore(), initialSetupCode: String = "") {
         self.store = store
-        _preferences = State(initialValue: store.preferences)
+        var initialPreferences = store.preferences
+        if !initialSetupCode.isEmpty { initialPreferences.transcriptionProvider = .openAI }
+        _preferences = State(initialValue: initialPreferences)
+        _setupCode = State(initialValue: initialSetupCode)
     }
 
     var body: some View {
         Form {
             Section {
+                Picker("Transcription", selection: Binding(
+                    get: { preferences.transcriptionProvider },
+                    set: { provider in
+                        preferences.transcriptionProvider = provider
+                        preferences.recordInKeyboard = false
+                        persist()
+                    }
+                )) {
+                    ForEach(KeyboardTranscriptionProvider.allCases) { provider in
+                        Text(provider.title).tag(provider)
+                    }
+                }.disabled(whisperSetup.isInstalling || connecting)
+                if preferences.transcriptionProvider == .openAI {
+                    if onlineConnected {
+                        Label("Connected to online dictation", systemImage: "checkmark.circle")
+                        Button("Disconnect this keyboard", role: .destructive) {
+                            Task {
+                                connecting = true
+                                defer { connecting = false }
+                                do {
+                                    if let credential = OnlineDictationCredentialStore.credential {
+                                        try await OnlineTranscriptionClient().disconnect(credential)
+                                    }
+                                    OnlineDictationCredentialStore.disconnect()
+                                    onlineConnected = false
+                                    preferences.recordInKeyboard = false
+                                    persist()
+                                } catch { onlineMessage = "Could not disconnect from the service. Check your connection and retry." }
+                            }
+                        }.disabled(connecting)
+                    } else {
+                        SecureField("One-time setup code", text: $setupCode)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Connect and enable online dictation") { Task { await connectOnline() } }
+                            .disabled(setupCode.isEmpty || connecting)
+                        Text("Use the private setup invitation from your Scribe service. This connects this device without storing an OpenAI API key on your phone.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if connecting { ProgressView("Connecting…") }
+                    if !onlineMessage.isEmpty { Text(onlineMessage).font(.caption) }
+                }
                 Toggle("Dictate without opening Scribe", isOn: Binding(
                     get: { preferences.recordInKeyboard },
                     set: { enabled in
                         if enabled {
                             Task {
-                                if await whisperSetup.install() {
+                                let ready: Bool
+                                if preferences.transcriptionProvider == .openAI {
+                                    let granted = await AVAudioApplication.requestRecordPermission()
+                                    ready = onlineConnected && granted
+                                    if !ready { onlineMessage = "Connect online dictation and allow microphone access first." }
+                                } else {
+                                    ready = await whisperSetup.install()
+                                }
+                                if ready {
                                     preferences.recordInKeyboard = true
                                     persist()
                                 }
@@ -29,13 +87,13 @@ struct KeyboardSettingsView: View {
                         }
                     }
                 ))
-                .disabled(whisperSetup.isInstalling)
+                .disabled(whisperSetup.isInstalling || connecting || (preferences.transcriptionProvider == .openAI && !onlineConnected))
                 if whisperSetup.isInstalling {
                     ProgressView(whisperSetup.message)
-                } else if !whisperSetup.message.isEmpty {
+                } else if preferences.transcriptionProvider == .localWhisper && !whisperSetup.message.isEmpty {
                     Text(whisperSetup.message).font(.caption)
                 }
-                if whisperSetup.installed {
+                if preferences.transcriptionProvider == .localWhisper && whisperSetup.installed {
                     Button("Check or reinstall direct dictation model") {
                         Task { _ = await whisperSetup.install() }
                     }.disabled(whisperSetup.isInstalling)
@@ -43,7 +101,11 @@ struct KeyboardSettingsView: View {
             } header: {
                 Text("Direct dictation · Preview")
             } footer: {
-                Text("Uses Whisper Base entirely on your iPhone, with no app switch. One-time 60 MB download; microphone and keyboard Full Access required. Record up to 60 seconds and keep the keyboard open while it transcribes. Base is less accurate than Large-v3; turn this off to use Scribe’s existing Large-v3 session flow.")
+                if preferences.transcriptionProvider == .openAI {
+                    Text("Sends recordings through your Scribe service to OpenAI for transcription. Internet, microphone, and keyboard Full Access required. Audio is not stored by the Scribe server; transcripts are retained there for about 24 hours so Retry can recover a completed result. Record up to 60 seconds and keep the keyboard open. No app switch or Mac required. Local Whisper remains available from the keyboard’s retry menu.")
+                } else {
+                    Text("Uses Whisper Base entirely on your iPhone, with no app switch. One-time 60 MB download; microphone and keyboard Full Access required. Record up to 60 seconds and keep the keyboard open while it transcribes. Base is less accurate than Large-v3; turn this off to use Scribe’s existing Large-v3 session flow.")
+                }
             }
 
             Section {
@@ -115,6 +177,28 @@ struct KeyboardSettingsView: View {
         }
         .navigationTitle("Keyboard Settings")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @MainActor private func connectOnline() async {
+        guard !connecting else { return }
+        connecting = true
+        defer { connecting = false }
+        guard await AVAudioApplication.requestRecordPermission() else {
+            onlineMessage = "Allow microphone access in iOS Settings → Scribe."
+            return
+        }
+        do {
+            let credential = try await OnlineTranscriptionClient().pair(code: setupCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            try OnlineDictationCredentialStore.save(credential)
+            setupCode = ""
+            onlineConnected = true
+            preferences.transcriptionProvider = .openAI
+            preferences.recordInKeyboard = true
+            persist()
+            onlineMessage = "Online dictation is ready."
+        } catch {
+            onlineMessage = (error as? OnlineTranscriptionClient.Failure)?.localizedDescription ?? "Could not connect. Check your connection and try again."
+        }
     }
 
     private var delayLabel: String {

@@ -32,6 +32,14 @@ enum KeyboardSymbolPageTapScope: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum KeyboardTranscriptionProvider: String, CaseIterable, Identifiable, Codable, Sendable {
+    case localWhisper
+    case openAI
+    var id: String { rawValue }
+    var title: String { self == .openAI ? "OpenAI · Online" : "Whisper Base · On iPhone" }
+    var progress: String { self == .openAI ? "Transcribing with OpenAI…" : "Transcribing with Whisper Base…" }
+}
+
 struct KeyboardPreferences: Equatable, Sendable {
     static let alternateHoldDelayRange = 250...1_200
     static let alternateHoldDelayStep = 50
@@ -55,6 +63,7 @@ struct KeyboardPreferences: Equatable, Sendable {
     var doubleSpacePeriodEnabled: Bool
     var slideToTypeEnabled: Bool
     var recordInKeyboard: Bool
+    var transcriptionProvider: KeyboardTranscriptionProvider
 
     init(
         alternateSymbolsEnabled: Bool,
@@ -65,7 +74,8 @@ struct KeyboardPreferences: Equatable, Sendable {
         hapticsEnabled: Bool,
         doubleSpacePeriodEnabled: Bool,
         slideToTypeEnabled: Bool = true,
-        recordInKeyboard: Bool = false
+        recordInKeyboard: Bool = false,
+        transcriptionProvider: KeyboardTranscriptionProvider = .localWhisper
     ) {
         self.alternateSymbolsEnabled = alternateSymbolsEnabled
         self.alternateHoldDelayMilliseconds = min(
@@ -79,6 +89,7 @@ struct KeyboardPreferences: Equatable, Sendable {
         self.doubleSpacePeriodEnabled = doubleSpacePeriodEnabled
         self.slideToTypeEnabled = slideToTypeEnabled
         self.recordInKeyboard = recordInKeyboard
+        self.transcriptionProvider = transcriptionProvider
     }
 }
 
@@ -97,10 +108,12 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
         static let hapticsEnabled = "keyboard.preferences.hapticsEnabled"
         static let doubleSpacePeriodEnabled = "keyboard.preferences.doubleSpacePeriodEnabled"
 
+        static let transcriptionProvider = "keyboard.preferences.transcriptionProvider"
         static let recordInKeyboard = "keyboard.preferences.whisperDirectEnabled"
         static let slideToTypeEnabled = "keyboard.preferences.slideToTypeEnabled"
 
         static let all = [
+            transcriptionProvider,
             recordInKeyboard,
             slideToTypeEnabled,
             alternateSymbolsEnabled,
@@ -157,7 +170,8 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
                     forKey: Key.slideToTypeEnabled,
                     fallback: fallback.slideToTypeEnabled
                 ),
-                recordInKeyboard: bool(forKey: Key.recordInKeyboard, fallback: fallback.recordInKeyboard)
+                recordInKeyboard: bool(forKey: Key.recordInKeyboard, fallback: fallback.recordInKeyboard),
+                transcriptionProvider: defaults?.string(forKey: Key.transcriptionProvider).flatMap(KeyboardTranscriptionProvider.init(rawValue:)) ?? .localWhisper
             )
         }
         nonmutating set {
@@ -170,7 +184,8 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
                 hapticsEnabled: newValue.hapticsEnabled,
                 doubleSpacePeriodEnabled: newValue.doubleSpacePeriodEnabled,
                 slideToTypeEnabled: newValue.slideToTypeEnabled,
-                recordInKeyboard: newValue.recordInKeyboard
+                recordInKeyboard: newValue.recordInKeyboard,
+                transcriptionProvider: newValue.transcriptionProvider
             )
             defaults?.set(normalized.alternateSymbolsEnabled, forKey: Key.alternateSymbolsEnabled)
             defaults?.set(
@@ -183,6 +198,7 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
             defaults?.set(normalized.hapticsEnabled, forKey: Key.hapticsEnabled)
             defaults?.set(normalized.doubleSpacePeriodEnabled, forKey: Key.doubleSpacePeriodEnabled)
             defaults?.set(normalized.recordInKeyboard, forKey: Key.recordInKeyboard)
+            defaults?.set(normalized.transcriptionProvider.rawValue, forKey: Key.transcriptionProvider)
             defaults?.set(normalized.slideToTypeEnabled, forKey: Key.slideToTypeEnabled)
         }
     }

@@ -39,6 +39,6 @@
 		<string>$(PRODUCT_MODULE_NAME).KeyboardViewController</string>
 	</dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Scribe records your voice for private, on-device Whisper dictation.</string>
+	<string>Scribe records your voice for dictation using your selected local or online transcription service.</string>
 </dict>
 </plist>

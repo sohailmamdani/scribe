@@ -1703,6 +1703,9 @@ struct KeyboardRootView: View {
                     if state.direct.hasSavedRecording || documentState.preferences.recordInKeyboard {
                         Menu {
                             if state.direct.hasSavedRecording {
+                                Button("Retry with local Whisper Base") {
+                                    state.beginDirect(language: inputLanguage(), retry: true, providerOverride: .localWhisper)
+                                }
                                 Button("Discard recording", role: .destructive) { state.discardDirectRecording() }
                             }
                             if documentState.hasFullAccess {
@@ -1766,7 +1769,7 @@ struct KeyboardRootView: View {
                         .font(.caption)
                         .foregroundStyle(.green)
                     Text(documentState.hasFullAccess
-                         ? (documentState.preferences.recordInKeyboard ? "On-device dictation"
+                         ? (documentState.preferences.recordInKeyboard ? (documentState.preferences.transcriptionProvider == .openAI ? "Online dictation" : "On-device dictation")
                             : (state.sessionAlive ? "Whisper session live" : "Whisper dictation"))
                          : "Full Access required")
                         .font(.subheadline.weight(.medium))
@@ -2039,7 +2042,7 @@ final class KeyboardDictationState: NSObject, ObservableObject {
         timer = nil
     }
 
-    func beginDirect(language: String, retry: Bool = false) {
+    func beginDirect(language: String, retry: Bool = false, providerOverride: KeyboardTranscriptionProvider? = nil) {
         guard !isDirect else { return }
         currentRequestID = nil
         currentRequestIssuedAt = nil
@@ -2071,7 +2074,7 @@ final class KeyboardDictationState: NSObject, ObservableObject {
                 self.recoverableTranscriptAvailable = true
             }
         }
-        direct.start(language: language, documentID: directDocumentID, retry: retry)
+        direct.start(language: language, documentID: directDocumentID, retry: retry, providerOverride: providerOverride)
     }
 
     @discardableResult
