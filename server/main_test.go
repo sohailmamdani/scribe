@@ -82,6 +82,120 @@ func TestPairingIsOneUseAndExpires(t *testing.T) {
 		t.Fatal("expired invitation")
 	}
 }
+
+func registrationRequest(g *gateway, token, login string) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(map[string]string{"token": token})
+	r := httptest.NewRequest("POST", "/scribe/v1/register", bytes.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:12345"
+	r.Header.Set("Tailscale-User-Login", login)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	g.serveRegistration(w, r)
+	return w
+}
+
+func TestPrivateRegistrationIsDurableIdempotentAndRevocable(t *testing.T) {
+	g, _ := fixture(t)
+	g.cfg.RegistrationLogin = "owner@example.com"
+	token := strings.Repeat("b", 64)
+	first := registrationRequest(g, token, g.cfg.RegistrationLogin)
+	if first.Code != 200 {
+		t.Fatal(first.Code)
+	}
+	if len(g.data.Devices) != 2 {
+		t.Fatal("device not registered")
+	}
+	if registrationRequest(g, token, g.cfg.RegistrationLogin).Body.String() != first.Body.String() {
+		t.Fatal("retry changed the credential")
+	}
+	loaded, err := newGateway(g.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registrationRequest(loaded, token, g.cfg.RegistrationLogin).Body.String() != first.Body.String() || len(loaded.data.Devices) != 2 {
+		t.Fatal("restart lost idempotent registration")
+	}
+	if request(loaded, token, "GET", "/scribe/v1/transcriptions/"+testID, nil, nil).Code != 404 {
+		t.Fatal("registration did not authorize the regular API")
+	}
+	if request(loaded, token, "DELETE", "/scribe/v1/device", nil, nil).Code != 204 {
+		t.Fatal("could not revoke registration")
+	}
+	if request(loaded, token, "GET", "/scribe/v1/transcriptions/"+testID, nil, nil).Code != 401 {
+		t.Fatal("revoked credential still works")
+	}
+	if len(loaded.data.Jobs) != 0 || len(loaded.data.Usage) != 0 {
+		t.Fatal("registration dispatched paid work")
+	}
+}
+
+func TestRegistrationRejectsUntrustedRequestsAndPublicRoute(t *testing.T) {
+	g, _ := fixture(t)
+	g.cfg.RegistrationLogin = "owner@example.com"
+	token := strings.Repeat("b", 64)
+	for _, login := range []string{"", "guest@example.com"} {
+		if registrationRequest(g, token, login).Code != 403 {
+			t.Fatal("untrusted identity accepted")
+		}
+	}
+	body, _ := json.Marshal(map[string]string{"token": token})
+	for _, kind := range []string{"remote", "origin", "duplicate identity", "form", "preflight"} {
+		r := httptest.NewRequest("POST", "/scribe/v1/register", bytes.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:12345"
+		r.Header.Set("Tailscale-User-Login", g.cfg.RegistrationLogin)
+		r.Header.Set("Content-Type", "application/json")
+		switch kind {
+		case "remote":
+			r.RemoteAddr = "100.100.100.100:12345"
+		case "origin":
+			r.Header.Set("Origin", "https://untrusted.example")
+		case "duplicate identity":
+			r.Header.Add("Tailscale-User-Login", g.cfg.RegistrationLogin)
+		case "form":
+			r.Header.Set("Content-Type", "text/plain")
+		case "preflight":
+			r.Method = "OPTIONS"
+		}
+		w := httptest.NewRecorder()
+		g.serveRegistration(w, r)
+		if w.Code < 400 {
+			t.Fatal("accepted", kind)
+		}
+	}
+	for _, invalid := range []string{"", "short", strings.Repeat("z", 64), strings.Repeat("b", 400)} {
+		if registrationRequest(g, invalid, g.cfg.RegistrationLogin).Code != 400 {
+			t.Fatal("invalid token accepted")
+		}
+	}
+	if request(g, "", "POST", "/scribe/v1/register", body, map[string]string{
+		"Tailscale-User-Login": g.cfg.RegistrationLogin, "Content-Type": "application/json",
+	}).Code != 401 {
+		t.Fatal("main/public listener exposed registration")
+	}
+	if len(g.data.Devices) != 1 {
+		t.Fatal("untrusted request created a credential")
+	}
+}
+
+func TestRegistrationRollsBackStorageFailureAndEnforcesLimit(t *testing.T) {
+	g, _ := fixture(t)
+	g.cfg.RegistrationLogin = "owner@example.com"
+	path := g.cfg.StatePath
+	g.cfg.StatePath = filepath.Dir(path) // Renaming a file over a directory must fail.
+	if registrationRequest(g, strings.Repeat("b", 64), g.cfg.RegistrationLogin).Code != 503 || len(g.data.Devices) != 1 {
+		t.Fatal("failed persistence left a live credential")
+	}
+	g.cfg.StatePath = path
+	g.pairWindow = time.Now()
+	g.pairAttempts = 100
+	if registrationRequest(g, strings.Repeat("b", 64), g.cfg.RegistrationLogin).Code != 429 {
+		t.Fatal("registration rate limit ignored")
+	}
+	// Recovery of an already registered token is read-only and still succeeds.
+	if registrationRequest(g, strings.Repeat("a", 64), g.cfg.RegistrationLogin).Code != 200 {
+		t.Fatal("rate limit blocked idempotent recovery")
+	}
+}
 func TestRejectsUnauthenticatedAndInvalidAudioBeforeProvider(t *testing.T) {
 	g, token := fixture(t)
 	for _, p := range [][]byte{nil, make([]byte, 3199), make([]byte, maxPCM+2)} {

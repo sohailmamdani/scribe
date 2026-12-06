@@ -82,6 +82,53 @@ final class OnlineTranscriptionTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(store.preferences.transcriptionProvider, .localWhisper)
         XCTAssertFalse(store.preferences.recordInKeyboard)
     }
+
+    func testAutomaticRegistrationUsesPrivateListenerAndStableToken() async throws {
+        let token = OnlineTranscriptionClient.makeRegistrationToken()
+        XCTAssertEqual(token.count, 64)
+        XCTAssertNotEqual(token, OnlineTranscriptionClient.makeRegistrationToken())
+        let count = LockedCounter()
+        let service = client { request in
+            count.increment()
+            XCTAssertEqual(request.url?.host, "re.tail31901a.ts.net")
+            XCTAssertEqual(request.url?.port, 8443)
+            XCTAssertEqual(request.url?.path, "/scribe/v1/register")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Tailscale-User-Login"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let data: Data
+            if let body = request.httpBody { data = body }
+            else {
+                let stream = try XCTUnwrap(request.httpBodyStream)
+                stream.open(); defer { stream.close() }
+                var bytes = [UInt8](repeating: 0, count: 512)
+                let length = stream.read(&bytes, maxLength: bytes.count)
+                data = Data(bytes.prefix(max(0, length)))
+            }
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data), ["token": token])
+            return (200, "{\"token\":\"\(token)\",\"device_id\":\"1234567890abcdef\"}")
+        }
+        let first = try await service.register(token: token)
+        let retried = try await service.register(token: token)
+        XCTAssertEqual(first, retried)
+        XCTAssertEqual(count.value, 2)
+    }
+
+    func testRegistrationRejectsWrongTokenAndDoesNotRetryDenial() async throws {
+        let token = String(repeating: "b", count: 64)
+        let mismatch = client { _ in (200, "{\"token\":\"\(String(repeating: "c", count: 64))\",\"device_id\":\"1234567890abcdef\"}") }
+        do { _ = try await mismatch.register(token: token); XCTFail("Credential mismatch accepted") }
+        catch { XCTAssertEqual((error as? OnlineTranscriptionClient.Failure)?.code, "invalid_response") }
+        let count = LockedCounter()
+        let denied = client { _ in count.increment(); return (403, #"{"error":"registration_denied"}"#) }
+        do { _ = try await denied.register(token: token); XCTFail("Denial ignored") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("Tailscale")) }
+        XCTAssertEqual(count.value, 1)
+        do { _ = try await denied.register(token: "invalid"); XCTFail("Invalid token sent") }
+        catch { XCTAssertEqual((error as? OnlineTranscriptionClient.Failure)?.code, "invalid_registration") }
+        XCTAssertEqual(count.value, 1)
+    }
 }
 
 private final class LockedCounter: @unchecked Sendable {

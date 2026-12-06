@@ -51,7 +51,7 @@ def main():
                         capture_output=True, check=True).stdout
     page = '''<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Connect Scribe online dictation</title><style>body{font:18px system-ui;max-width:620px;margin:40px auto;padding:24px;line-height:1.5}img{width:320px;max-width:100%;image-rendering:pixelated}code{display:block;overflow-wrap:anywhere;padding:12px;background:#eee}a{color:#4541c7}</style>
-<h1>Connect your iPhone</h1><p>Install Scribe build 70 or newer and connect Tailscale on your iPhone. Scan this QR code with your iPhone Camera, open Scribe, then tap <b>Connect and enable online dictation</b>.</p>
+<h1>Connect your iPhone</h1><p>Build 72 or newer connects automatically: select OpenAI · Online in Keyboard Settings with Tailscale connected. This invitation is only needed for builds 69–71. Scan this QR code with your iPhone Camera, open Scribe, then tap <b>Connect and enable online dictation</b>.</p>
 <img alt="Private one-time setup QR" src="data:image/png;base64,''' + base64.b64encode(qr).decode() + '''">
 <p><a href="''' + html.escape(url, quote=True) + '''">Open setup in Scribe on this device</a></p>
 <p>Or paste this code into Scribe → Keyboard Settings → OpenAI · Online:</p><code>''' + code + '''</code>

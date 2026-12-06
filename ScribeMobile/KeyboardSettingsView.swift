@@ -5,7 +5,7 @@ struct KeyboardSettingsView: View {
     private let store: SharedKeyboardPreferencesStore
     @StateObject private var whisperSetup = KeyboardWhisperSetup()
     @State private var preferences: KeyboardPreferences
-    @State private var setupCode: String
+    @Environment(\.scenePhase) private var scenePhase
     @State private var connecting = false
     @State private var onlineMessage = ""
     @State private var onlineConnected = OnlineDictationCredentialStore.credential != nil
@@ -15,7 +15,6 @@ struct KeyboardSettingsView: View {
         var initialPreferences = store.preferences
         if !initialSetupCode.isEmpty { initialPreferences.transcriptionProvider = .openAI }
         _preferences = State(initialValue: initialPreferences)
-        _setupCode = State(initialValue: initialSetupCode)
     }
 
     var body: some View {
@@ -47,17 +46,16 @@ struct KeyboardSettingsView: View {
                                     OnlineDictationCredentialStore.disconnect()
                                     onlineConnected = false
                                     preferences.recordInKeyboard = false
+                                    preferences.transcriptionProvider = .localWhisper
                                     persist()
                                 } catch { onlineMessage = "Could not disconnect from the service. Check your connection and retry." }
                             }
                         }.disabled(connecting)
                     } else {
-                        SecureField("One-time setup code", text: $setupCode)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Connect and enable online dictation") { Task { await connectOnline() } }
-                            .disabled(setupCode.isEmpty || connecting)
-                        Text("Use the private setup invitation from your Scribe service. This connects this device without storing an OpenAI API key on your phone.")
+                        if !connecting {
+                            Button("Retry connection") { Task { await connectOnline() } }
+                        }
+                        Text("Scribe connects automatically when Tailscale is connected on this iPhone. No setup code or Mac is needed.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if connecting { ProgressView("Connecting…") }
@@ -177,27 +175,41 @@ struct KeyboardSettingsView: View {
         }
         .navigationTitle("Keyboard Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await connectIfNeeded() }
+        .onChange(of: preferences.transcriptionProvider) { _, _ in
+            Task { await connectIfNeeded() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await connectIfNeeded() } }
+        }
+    }
+
+    @MainActor private func connectIfNeeded() async {
+        guard preferences.transcriptionProvider == .openAI, !onlineConnected else { return }
+        await connectOnline()
     }
 
     @MainActor private func connectOnline() async {
         guard !connecting else { return }
         connecting = true
+        onlineMessage = ""
         defer { connecting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
             onlineMessage = "Allow microphone access in iOS Settings → Scribe."
             return
         }
         do {
-            let credential = try await OnlineTranscriptionClient().pair(code: setupCode.trimmingCharacters(in: .whitespacesAndNewlines))
+            let credential = try await OnlineTranscriptionClient().register(token: OnlineDictationCredentialStore.registrationToken())
             try OnlineDictationCredentialStore.save(credential)
-            setupCode = ""
             onlineConnected = true
             preferences.transcriptionProvider = .openAI
             preferences.recordInKeyboard = true
             persist()
             onlineMessage = "Online dictation is ready."
         } catch {
-            onlineMessage = (error as? OnlineTranscriptionClient.Failure)?.localizedDescription ?? "Could not connect. Check your connection and try again."
+            if !Task.isCancelled {
+                onlineMessage = (error as? OnlineTranscriptionClient.Failure)?.localizedDescription ?? "Connect Tailscale on this iPhone, then retry. Scribe will also try again when you return from Tailscale."
+            }
         }
     }
 

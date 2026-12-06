@@ -6,11 +6,45 @@ Online mode is explicit. Existing users stay on local Whisper. Each saved record
 
 ## Connecting a phone
 
-An operator runs `python3 scripts/online/create-invitation.py`. This creates an owner-only local HTML page at `~/.local/share/scribe/online-setup.html`. Open the page on the Mac and scan its QR with the iPhone Camera. Scribe opens its setup screen; tap **Connect and enable online dictation** after reviewing the disclosure. Alternatively paste the invitation into the setup-code field. The invitation expires after 24 hours and can be redeemed once. If pairing fails after the server has consumed the code, create a fresh invitation.
+**Build 72 removes the setup-code step.** Connect Tailscale on the iPhone, open
+Scribe's Keyboard Settings, and select **OpenAI · Online**. Scribe requests
+microphone permission, registers this installation automatically, and enables
+**Dictate without opening Scribe**. If this provider was already selected but
+setup was unfinished, opening Keyboard Settings finishes registration. Returning
+from Tailscale retries an unfinished connection; a Retry connection button is
+also available. The phone still needs keyboard Full Access enabled in iOS
+Settings. Apple permissions cannot be enabled silently by Scribe.
 
-The script briefly stops the isolated Scribe service to update its invitation state; it refuses while a transcription is active. It does not restart MyArchive. Delete the private setup page after use; never commit or publicly upload it. The page contains a one-use credential, not the OpenAI key. Creating a new invitation does not revoke an existing device.
+The server recognizes the account identity supplied by Tailscale Serve. The app
+generates a random device token and saves it in protected App Group storage
+before registering, so interrupted setup can retry with the same token instead
+of creating orphan credentials. After registration it saves the final device
+credential and removes the pending token. No OpenAI API key or shared enrollment
+secret is embedded in the application.
 
-The server issues a random device-specific credential and stores only its hash. The app writes that credential to protected App Group storage (0700 directory, 0600 file, complete iOS Data Protection, excluded from backup). **Disconnect this keyboard** revokes the credential at the server before removing the local copy. Operators can also stop the Scribe service, run its binary with `-revoke DEVICE_ID`, and restart it. Do not run the state-writing CLI while the service is running.
+Registration is restricted to the configured Tailscale login and runs on a
+**separate private endpoint**, `https://re.tail31901a.ts.net:8443/scribe/v1/register`,
+which proxies to `127.0.0.1:8095`. The ordinary API on port 443 and the old
+MyArchive compatibility route cannot register devices. The handler requires a
+loopback proxy connection, the trusted identity header, native JSON POSTs, and
+no browser Origin. Tailscale Serve replaces client-supplied identity headers.
+Missing identities, other users, tagged devices without user identity, and
+browser cross-origin requests cannot enroll. Neither listener uses Funnel.
+
+The app stores its device token with 0700 directory/0600 file permissions,
+complete iOS Data Protection, and backup exclusion. The server stores only its
+hash. **Disconnect this keyboard** revokes it before removing the local copy and
+switches the provider to Local Whisper, so reopening settings does not undo the
+disconnection. Existing connected phones keep their credentials and require no
+new registration. Selecting Local Whisper does not initiate cloud setup.
+
+### Older builds
+
+Builds 69–71 retain the one-use invitation flow. Operators can still run
+`python3 scripts/online/create-invitation.py` to generate the private local QR
+page; it is no longer needed for build 72 or later. Invitations expire after
+24 hours. The helper briefly stops the service and refuses active transcription
+work. Never run the state-writing CLI while the service is running.
 
 ## Server and secrets
 
@@ -18,7 +52,7 @@ The gateway source is `server/`, using Go's standard library with no external de
 
 The OpenAI key is the same credential as MyArchive's dedicated `OPENAI_TTS_API_KEY`. It was matched in memory against the 1Password **OpenAi → API key for Raycast** field; its label does not describe all its uses. The Scribe copy lives only on re at `~/.config/scribe-transcription/config.json` (mode 0600). No provider key or shared device token is included in the app, keyboard, source, or release artifact. MyArchive still keeps its own TTS credential for its existing feature.
 
-Deploy with `scripts/online/deploy.sh PRIVATE_CONFIG_JSON`. The protected JSON needs `openai_api_key` and `daily_seconds` (`3600`). Deployment sets `listen` to `127.0.0.1:8094` and `state_path` to `/home/sohail/.local/share/scribe-transcription/state.json`. Keep the handoff file outside the repository and delete it after deployment. The script runs race tests and vet, cross-compiles for Linux amd64, refuses active transcriptions, installs the user service, checks local health, enables private HTTPS, and verifies its certificate and health from the deploying Mac. It refuses conflicting Serve/Funnel configuration. The deployment machine must be connected to Tailscale.
+Deploy with `scripts/online/deploy.sh PRIVATE_CONFIG_JSON`. The protected JSON needs `openai_api_key`, `daily_seconds` (`3600`), and `registration_login` (the allowed Tailscale account login). Deployment sets `registration_listen` to `127.0.0.1:8095`, `listen` to `127.0.0.1:8094` and `state_path` to `/home/sohail/.local/share/scribe-transcription/state.json`. Keep the handoff file outside the repository and delete it after deployment. The script runs race tests and vet, cross-compiles for Linux amd64, refuses active transcriptions, installs the user service, checks local health, enables private HTTPS, and verifies its certificate and health from the deploying Mac. It refuses conflicting Serve/Funnel configuration. The deployment machine must be connected to Tailscale.
 
 The binary is `~/.local/lib/scribe-transcription/scribe-transcription`; the unit is `~/.config/systemd/user/scribe-transcription.service`. Use `ssh re 'systemctl --user status scribe-transcription'` for status. The invitation helper defaults to `re` and uses this user service. For manual revocation, stop the user service, run the binary with `-config ~/.config/scribe-transcription/config.json -revoke DEVICE_ID`, and restart it. Never run the CLI while the service is active.
 
@@ -40,6 +74,19 @@ For build 69 compatibility, `https://myarchive.ai/scribe/v1/` remains an authent
 - OpenAI processes the audio. Its [current data controls](https://developers.openai.com/api/docs/guides/your-data) list `/v1/audio/transcriptions` as not used for training and with no abuse-monitoring/application-state retention. Those provider terms are separate from the gateway's short recovery cache.
 
 ## Verification
+
+For build 72, all 166 shared Swift tests, Go race tests and vet, and the iOS
+simulator build passed. New tests cover registration identity restrictions,
+public-route isolation, browser requests, malformed input, idempotent retries,
+restart recovery, revocation, storage failure, and rate limits. A production
+Swift client registered without an invitation, recovered the same credential,
+and revoked it. Both main API URLs refused spoofed registration requests.
+Starting with no saved credential in the iOS 26.2 simulator, opening Keyboard
+Settings automatically registered the device and visibly enabled direct
+dictation. The stored credential matched the server registration, had mode
+0600, and the pending setup token was removed. Physical-iPhone setup is not
+established by this simulator check.
+
 
 Run `swift test`, `node --test scripts/test-keyboard-web-capture.cjs`, and `(cd server && go test -race ./... && go vet ./...)`, then build the iOS app and keyboard. Gateway tests cover one-use invitations, authentication, bounded audio, the provider multipart/WAV contract, duplicate and conflicting submissions, explicit retry deduplication, durable recovery/revocation, duration limits, result expiry, and cross-device isolation. Swift tests cover routing, credential setup, provider errors without automatic retry, audio bounds, and preference migration.
 

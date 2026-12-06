@@ -38,15 +38,19 @@ try:
     if run('loginctl','show-user',str(os.getuid()),'-p','Linger','--value').strip() != 'yes':
         raise SystemExit('User lingering must be enabled before deployment.')
     serve = json.loads(run('tailscale','serve','status','--json'))
-    web = serve.get('Web', {}).get('re.tail31901a.ts.net:443', {})
-    handlers = web.get('Handlers', {})
-    if (handlers and handlers != {'/': {'Proxy': 'http://127.0.0.1:8094'}}) or any(serve.get('AllowFunnel', {}).values()):
-        raise SystemExit('Conflicting Serve/Funnel configuration; stopped without changing it.')
-    if serve.get('TCP', {}).get('443') not in (None, {'HTTPS': True}):
-        raise SystemExit('Port 443 is already assigned to another Tailscale service.')
+    if any(serve.get('AllowFunnel', {}).values()):
+        raise SystemExit('Funnel must be disabled for this private service.')
+    for port, target in [('443',8094), ('8443',8095)]:
+        handlers = serve.get('Web', {}).get('re.tail31901a.ts.net:'+port, {}).get('Handlers', {})
+        if handlers and handlers != {'/': {'Proxy': f'http://127.0.0.1:{target}'}}:
+            raise SystemExit(f'Conflicting Serve configuration on {port}; stopped without changing it.')
+        if serve.get('TCP', {}).get(port) not in (None, {'HTTPS': True}):
+            raise SystemExit(f'Port {port} is already assigned to another Tailscale service.')
     cfg = json.loads((stage/'config.json').read_text())
     if not cfg.get('openai_api_key'): raise SystemExit('Missing OpenAI key')
+    if not cfg.get('registration_login'): raise SystemExit('Missing allowed Tailscale registration login')
     cfg.update(listen='127.0.0.1:8094', state_path=str(state))
+    cfg['registration_listen'] = '127.0.0.1:8095'
     root.chmod(0o700)
     idle()
     backup.mkdir(mode=0o700)
@@ -63,6 +67,7 @@ try:
         run('systemctl','--user','enable','--now','scribe-transcription')
         health()
         run('tailscale','serve','--bg','--https=443','http://127.0.0.1:8094')
+        run('tailscale','serve','--bg','--https=8443','http://127.0.0.1:8095')
     except BaseException:
         subprocess.run(['systemctl','--user','stop','scribe-transcription'], capture_output=True)
         for dst,name in [(config,'config'),(binary,'binary'),(unit,'service')]:
@@ -76,4 +81,6 @@ finally:
     (stage/'config.json').unlink(missing_ok=True)
 REMOTE
 curl --connect-timeout 15 --max-time 30 --retry 5 --retry-delay 2 --retry-all-errors --fail --silent --show-error https://re.tail31901a.ts.net/scribe/v1/health
+printf '\n'
+curl --connect-timeout 15 --max-time 30 --fail --silent --show-error https://re.tail31901a.ts.net:8443/scribe/v1/health
 printf '\n'

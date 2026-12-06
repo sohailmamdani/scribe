@@ -15,6 +15,7 @@ import (
 	"io"
 	"log"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,10 +32,12 @@ var uuidRE = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[
 var languageRE = regexp.MustCompile(`^[a-z]{2,3}$`)
 
 type config struct {
-	APIKey       string `json:"openai_api_key"`
-	Listen       string `json:"listen"`
-	StatePath    string `json:"state_path"`
-	DailySeconds int    `json:"daily_seconds"`
+	APIKey             string `json:"openai_api_key"`
+	Listen             string `json:"listen"`
+	StatePath          string `json:"state_path"`
+	DailySeconds       int    `json:"daily_seconds"`
+	RegistrationListen string `json:"registration_listen,omitempty"`
+	RegistrationLogin  string `json:"registration_login,omitempty"`
 }
 type device struct {
 	ID      string `json:"id"`
@@ -261,6 +264,70 @@ func (g *gateway) pair(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(w, 200, map[string]string{"token": token, "device_id": dev.ID})
 }
+
+// This handler is served ONLY on a separate loopback listener behind private
+// Tailscale Serve. The public compatibility proxy can reach the regular API,
+// but cannot reach this listener. Serve strips supplied identity headers and
+// injects the authenticated tailnet user's login.
+func (g *gateway) serveRegistration(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/scribe/v1/health" && r.Method == "GET" {
+		respond(w, 200, map[string]string{"status": "ok", "model": model})
+		return
+	}
+	if r.URL.Path != "/scribe/v1/register" || r.Method != "POST" {
+		fail(w, 404, "not_found")
+		return
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(host)
+	identities := r.Header.Values("Tailscale-User-Login")
+	if err != nil || ip == nil || !ip.IsLoopback() || g.cfg.RegistrationLogin == "" ||
+		len(identities) != 1 || identities[0] != g.cfg.RegistrationLogin || r.Header.Get("Origin") != "" {
+		fail(w, 403, "registration_denied")
+		return
+	}
+	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
+		fail(w, 415, "invalid_registration")
+		return
+	}
+	var v struct {
+		Token string `json:"token"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&v) != nil || len(v.Token) != 64 {
+		fail(w, 400, "invalid_registration")
+		return
+	}
+	if _, err := hex.DecodeString(v.Token); err != nil {
+		fail(w, 400, "invalid_registration")
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	hash := digest([]byte(v.Token))
+	// The app persists its random token before registering. A lost response or
+	// interrupted setup can retry without creating orphan device credentials.
+	if dev, ok := g.data.Devices[hash]; ok {
+		respond(w, 200, map[string]string{"token": v.Token, "device_id": dev.ID})
+		return
+	}
+	if time.Since(g.pairWindow) > time.Hour {
+		g.pairWindow = time.Now()
+		g.pairAttempts = 0
+	}
+	g.pairAttempts++
+	if g.pairAttempts > 100 || len(g.data.Devices) >= 64 {
+		fail(w, 429, "registration_limit")
+		return
+	}
+	dev := device{ID: secret()[:16], Created: time.Now().Unix()}
+	g.data.Devices[hash] = dev
+	if g.saveLocked() != nil {
+		delete(g.data.Devices, hash)
+		fail(w, 503, "storage_unavailable")
+		return
+	}
+	respond(w, 200, map[string]string{"token": v.Token, "device_id": dev.ID})
+}
 func (g *gateway) result(w http.ResponseWriter, j job) {
 	switch j.Status {
 	case "completed":
@@ -425,6 +492,13 @@ func main() {
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8094"
 	}
+	if c.RegistrationListen != "" || c.RegistrationLogin != "" {
+		host, _, err := net.SplitHostPort(c.RegistrationListen)
+		ip := net.ParseIP(host)
+		if err != nil || ip == nil || !ip.IsLoopback() || c.RegistrationLogin == "" {
+			log.Fatal("registration requires a loopback listener and an allowed Tailscale login")
+		}
+	}
 	g, e := newGateway(c)
 	if e != nil {
 		log.Fatal("could not load persistent state")
@@ -450,6 +524,14 @@ func main() {
 		return
 	}
 	srv := &http.Server{Addr: c.Listen, Handler: g, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	if c.RegistrationListen != "" {
+		listener, err := net.Listen("tcp", c.RegistrationListen)
+		if err != nil {
+			log.Fatal("could not bind private registration listener")
+		}
+		registration := &http.Server{Handler: http.HandlerFunc(g.serveRegistration), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+		go func() { log.Fatal(registration.Serve(listener)) }()
+	}
 	go func() {
 		for {
 			time.Sleep(time.Minute)

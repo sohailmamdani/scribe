@@ -3,6 +3,8 @@ import Foundation
 /// Wire protocol shared by setup and the keyboard. The OpenAI key is only on the gateway.
 nonisolated struct OnlineTranscriptionClient: Sendable {
     nonisolated static let baseURL = URL(string: "https://re.tail31901a.ts.net/scribe/v1")!
+    // Separate private listener: the old public compatibility route cannot enroll devices.
+    nonisolated static let registrationURL = URL(string: "https://re.tail31901a.ts.net:8443/scribe/v1/register")!
     nonisolated static let maximumBytes = 16_000 * 2 * 60
     let session: URLSession
 
@@ -21,6 +23,28 @@ nonisolated struct OnlineTranscriptionClient: Sendable {
         enum CodingKeys: String, CodingKey { case token; case deviceID = "device_id" }
     }
     nonisolated private struct Reply: Decodable { let status: String?; let text: String?; let error: String? }
+
+    nonisolated static func makeRegistrationToken() -> String {
+        (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+    }
+
+    nonisolated func register(token: String) async throws -> Credential {
+        guard token.count == 64, token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw Failure(code: "invalid_registration")
+        }
+        var request = URLRequest(url: Self.registrationURL)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["token": token])
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw decodeFailure(data) }
+        let credential = try JSONDecoder().decode(Credential.self, from: data)
+        guard credential.token == token, credential.deviceID.count == 16,
+              credential.deviceID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw Failure(code: "invalid_response")
+        }
+        return credential
+    }
 
     nonisolated func pair(code: String) async throws -> Credential {
         guard code.count == 64, code.allSatisfy(\.isHexDigit) else { throw Failure(code: "invalid_invitation") }
@@ -89,6 +113,9 @@ nonisolated struct OnlineTranscriptionClient: Sendable {
         nonisolated var errorDescription: String? {
             switch code {
             case "unauthorized": "Reconnect online dictation in Scribe’s Keyboard Settings."
+            case "registration_denied": "Connect Tailscale using your Scribe server’s account, then retry."
+            case "registration_limit": "Too many devices or connection attempts. Try again later or remove an old device."
+            case "storage_unavailable": "Could not save the connection. Please try again."
             case "invalid_invitation": "This setup code is invalid, expired, or already used."
             case "daily_limit": "Today’s online dictation allowance has been reached. Try local Whisper or retry tomorrow."
             case "busy", "rate_limited": "Online dictation is busy. Please retry shortly."
@@ -127,14 +154,33 @@ enum OnlineDictationCredentialStore {
     }
     static func save(_ credential: OnlineTranscriptionClient.Credential) throws {
         guard let url else { throw OnlineTranscriptionClient.Failure(code: "storage_unavailable") }
+        try writeProtected(JSONEncoder().encode(credential), to: url)
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent("registration-token"))
+    }
+    static func registrationToken() throws -> String {
+        guard let url else { throw OnlineTranscriptionClient.Failure(code: "storage_unavailable") }
+        let pending = url.deletingLastPathComponent().appendingPathComponent("registration-token")
+        if FileManager.default.fileExists(atPath: pending.path) {
+            return try String(contentsOf: pending, encoding: .utf8)
+        }
+        let token = OnlineTranscriptionClient.makeRegistrationToken()
+        try writeProtected(Data(token.utf8), to: pending)
+        return token
+    }
+    private static func writeProtected(_ data: Data, to url: URL) throws {
         var directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         try directory.setResourceValues(values)
-        try JSONEncoder().encode(credential).write(to: url, options: [.atomic, .completeFileProtection])
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
-    static func disconnect() { if let url { try? FileManager.default.removeItem(at: url) } }
+    static func disconnect() {
+        if let url {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent().appendingPathComponent("registration-token"))
+        }
+    }
 }
 #endif
