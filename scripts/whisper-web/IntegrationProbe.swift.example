@@ -1,0 +1,28 @@
+#if DEBUG
+import SwiftUI
+import OSLog
+struct WhisperIntegrationProbe: UIViewRepresentable {
+    @MainActor static var ran = false
+    func makeCoordinator() -> KeyboardWhisperEngine { KeyboardWhisperEngine() }
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: CGRect(x:0,y:0,width:1,height:1))
+        context.coordinator.attach(to: view)
+        if !Self.ran {
+            Self.ran = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                let started=Date()
+                do {
+                    let audio=KeyboardWhisperModel.directory!.appendingPathComponent("probe.pcm")
+                    let result=try await context.coordinator.transcribe(audioURL:audio,language:"en")
+                    Logger(subsystem:"sohail.Scribe.integrationprobe",category:"Whisper").error("PASS \(result,privacy:.public) elapsed=\(Date().timeIntervalSince(started))")
+                } catch {
+                    Logger(subsystem:"sohail.Scribe.integrationprobe",category:"Whisper").error("FAIL \(error.localizedDescription,privacy:.public)")
+                }
+            }
+        }
+        return view
+    }
+    func updateUIView(_ view:UIView,context:Context) {}
+}
+#endif

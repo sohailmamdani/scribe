@@ -2,6 +2,7 @@ import SwiftUI
 
 struct KeyboardSettingsView: View {
     private let store: SharedKeyboardPreferencesStore
+    @StateObject private var whisperSetup = KeyboardWhisperSetup()
     @State private var preferences: KeyboardPreferences
 
     init(store: SharedKeyboardPreferencesStore = SharedKeyboardPreferencesStore()) {
@@ -11,6 +12,40 @@ struct KeyboardSettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Dictate without opening Scribe", isOn: Binding(
+                    get: { preferences.recordInKeyboard },
+                    set: { enabled in
+                        if enabled {
+                            Task {
+                                if await whisperSetup.install() {
+                                    preferences.recordInKeyboard = true
+                                    persist()
+                                }
+                            }
+                        } else {
+                            preferences.recordInKeyboard = false
+                            persist()
+                        }
+                    }
+                ))
+                .disabled(whisperSetup.isInstalling)
+                if whisperSetup.isInstalling {
+                    ProgressView(whisperSetup.message)
+                } else if !whisperSetup.message.isEmpty {
+                    Text(whisperSetup.message).font(.caption)
+                }
+                if whisperSetup.installed {
+                    Button("Check or reinstall direct dictation model") {
+                        Task { _ = await whisperSetup.install() }
+                    }.disabled(whisperSetup.isInstalling)
+                }
+            } header: {
+                Text("Direct dictation · Preview")
+            } footer: {
+                Text("Uses Whisper Base entirely on your iPhone, with no app switch. One-time 60 MB download; microphone and keyboard Full Access required. Record up to 60 seconds and keep the keyboard open while it transcribes. Base is less accurate than Large-v3; turn this off to use Scribe’s existing Large-v3 session flow.")
+            }
+
             Section {
                 Toggle(
                     "Alternate symbols",

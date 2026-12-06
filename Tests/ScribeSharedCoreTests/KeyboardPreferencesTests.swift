@@ -28,6 +28,18 @@ final class KeyboardPreferencesTests: XCTestCase {
         XCTAssertEqual(store.preferences.symbolPageTapScope, .numbersAndSymbols)
     }
 
+    func testDirectWhisperRequiresExplicitOptInAndDoesNotInheritTheOldSpeechSetting() {
+        defaults.set(true, forKey: "keyboard.preferences.recordInKeyboard")
+        let store = SharedKeyboardPreferencesStore(defaults: defaults)
+        XCTAssertFalse(store.preferences.recordInKeyboard)
+        var enabled = store.preferences
+        enabled.recordInKeyboard = true
+        store.preferences = enabled
+        XCTAssertTrue(SharedKeyboardPreferencesStore(defaults: defaults).preferences.recordInKeyboard)
+        store.reset()
+        XCTAssertFalse(store.preferences.recordInKeyboard)
+    }
+
     func testPreferencesRoundTrip() {
         let store = SharedKeyboardPreferencesStore(defaults: defaults)
         let expected = KeyboardPreferences(

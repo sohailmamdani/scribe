@@ -24,7 +24,7 @@ struct MobileContentView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
-                        KeyboardSettingsView()
+                        KeyboardSettingsView().onAppear { coordinator.prepareForKeyboardSetup() }
                     } label: {
                         Image(systemName: "gearshape")
                     }
@@ -127,7 +127,7 @@ struct MobileContentView: View {
                     .font(.headline)
                     .foregroundStyle(.green)
                 Spacer()
-                Button("End", role: .destructive) { coordinator.endFlowSession() }
+                Button("End", role: .destructive) { coordinator.prepareForKeyboardSetup() }
                     .font(.subheadline.weight(.semibold))
             }
             Text("The mic stays ready so the keyboard can dictate in any app without opening Scribe. The session ends 15 minutes after your last dictation.")
@@ -193,8 +193,11 @@ struct MobileContentView: View {
                 .font(.headline)
 
             setupRow(1, "Add Scribe Keyboard", "Settings → General → Keyboard → Keyboards")
-            setupRow(2, "Allow Full Access", "Required only for private app-to-keyboard handoff")
-            setupRow(3, "Tap Dictate", "The first tap opens Scribe to start a session; after that, dictate anywhere without leaving your app")
+            setupRow(2, "Allow Full Access", "Required for dictation and private sharing with Scribe")
+            setupRow(3, "Choose direct dictation", "In Keyboard Settings, enable direct Whisper Base dictation to stay in your current app")
+            NavigationLink("Keyboard Dictation Settings") {
+                KeyboardSettingsView().onAppear { coordinator.prepareForKeyboardSetup() }
+            }
 
             Button("Open Scribe Settings") {
                 guard let url = URL(string: UIApplication.openSettingsURLString) else { return }

@@ -46,6 +46,7 @@ final class KeyboardDocumentState: ObservableObject {
 final class KeyboardViewController: UIInputViewController {
     private var hostingController: UIHostingController<KeyboardRootView>?
     private let documentState = KeyboardDocumentState()
+    private let dictationState = KeyboardDictationState()
     private let autocorrectionEngine = KeyboardAutocorrectionEngine()
     private var keyboardHeightConstraint: NSLayoutConstraint?
 
@@ -57,6 +58,14 @@ final class KeyboardViewController: UIInputViewController {
         // handling key touches.
         KeyboardHaptics.setEnabled(documentState.preferences.hapticsEnabled)
         KeyboardHaptics.attach(to: view)
+
+        dictationState.direct.capture.canCapture = { [weak self] in
+            guard let self else { return false }
+            return self.hasFullAccess && self.view.window != nil
+                && self.view.window?.windowScene?.activationState != .background
+                && self.view.window?.windowScene?.activationState != .unattached
+        }
+        dictationState.direct.attach(to: view)
 
         let rootView = KeyboardRootView(
             documentState: documentState,
@@ -139,7 +148,8 @@ final class KeyboardViewController: UIInputViewController {
                 @unknown default:
                     return true
                 }
-            }
+            },
+            state: dictationState
         )
 
         let hostingController = UIHostingController(rootView: rootView)
@@ -191,6 +201,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         updateHostEnvironment()
+        dictationState.direct.attach(to: view)
         KeyboardHaptics.prepareForInput()
         updateKeyboardHeight()
     }
@@ -200,6 +211,7 @@ final class KeyboardViewController: UIInputViewController {
         // Stop the keep-warm cadence with the keyboard; holding the Taptic
         // engine prepared past visibility is what the API contract forbids.
         KeyboardHaptics.detach()
+        dictationState.stop()
     }
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
