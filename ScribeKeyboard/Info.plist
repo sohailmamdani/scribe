@@ -20,10 +20,6 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Scribe uses on-device speech recognition to dictate directly from the keyboard. Your audio stays on your device.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Scribe records your voice only while you dictate from the keyboard.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

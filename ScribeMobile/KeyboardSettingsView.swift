@@ -1,12 +1,8 @@
-import AVFoundation
-import Speech
 import SwiftUI
 
 struct KeyboardSettingsView: View {
     private let store: SharedKeyboardPreferencesStore
     @State private var preferences: KeyboardPreferences
-    @State private var permissionMessage = ""
-    @State private var requestingPermissions = false
 
     init(store: SharedKeyboardPreferencesStore = SharedKeyboardPreferencesStore()) {
         self.store = store
@@ -15,25 +11,6 @@ struct KeyboardSettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Record in Keyboard", isOn: binding(\.recordInKeyboard))
-                Button("Enable Keyboard Dictation") {
-                    Task { await enableKeyboardDictation() }
-                }
-                .disabled(requestingPermissions)
-                if !permissionMessage.isEmpty {
-                    Text(permissionMessage).font(.footnote).foregroundStyle(.secondary)
-                }
-                if AVAudioApplication.shared.recordPermission == .denied
-                    || SFSpeechRecognizer.authorizationStatus() == .denied {
-                    Link("Open Scribe Permissions", destination: URL(string: UIApplication.openSettingsURLString)!)
-                }
-            } header: {
-                Text("Dictation")
-            } footer: {
-                Text("Record in Keyboard uses Apple’s on-device speech recognition without switching apps. Audio stays on your device. Turn it off to use Scribe’s Whisper model and its app session. Microphone and speech access are needed once; Full Access must also be enabled for the keyboard.")
-            }
-
             Section {
                 Toggle(
                     "Alternate symbols",
@@ -103,23 +80,6 @@ struct KeyboardSettingsView: View {
         }
         .navigationTitle("Keyboard Settings")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    @MainActor
-    private func enableKeyboardDictation() async {
-        requestingPermissions = true
-        defer { requestingPermissions = false }
-        let microphone = await AVAudioApplication.requestRecordPermission()
-        let speech: SFSpeechRecognizerAuthorizationStatus = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-        }
-        if microphone && speech == .authorized {
-            preferences.recordInKeyboard = true
-            persist()
-            permissionMessage = "Ready. Return to your app and tap Dictate on the Scribe keyboard."
-        } else {
-            permissionMessage = "Microphone and speech access are required. Enable them in Settings → Scribe, or turn off Record in Keyboard to use Whisper."
-        }
     }
 
     private var delayLabel: String {

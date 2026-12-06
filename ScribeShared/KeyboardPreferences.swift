@@ -54,7 +54,6 @@ struct KeyboardPreferences: Equatable, Sendable {
     var hapticsEnabled: Bool
     var doubleSpacePeriodEnabled: Bool
     var slideToTypeEnabled: Bool
-    var recordInKeyboard: Bool
 
     init(
         alternateSymbolsEnabled: Bool,
@@ -64,8 +63,7 @@ struct KeyboardPreferences: Equatable, Sendable {
         keyPreviewsEnabled: Bool,
         hapticsEnabled: Bool,
         doubleSpacePeriodEnabled: Bool,
-        slideToTypeEnabled: Bool = true,
-        recordInKeyboard: Bool = true
+        slideToTypeEnabled: Bool = true
     ) {
         self.alternateSymbolsEnabled = alternateSymbolsEnabled
         self.alternateHoldDelayMilliseconds = min(
@@ -78,7 +76,6 @@ struct KeyboardPreferences: Equatable, Sendable {
         self.hapticsEnabled = hapticsEnabled
         self.doubleSpacePeriodEnabled = doubleSpacePeriodEnabled
         self.slideToTypeEnabled = slideToTypeEnabled
-        self.recordInKeyboard = recordInKeyboard
     }
 }
 
@@ -97,11 +94,9 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
         static let hapticsEnabled = "keyboard.preferences.hapticsEnabled"
         static let doubleSpacePeriodEnabled = "keyboard.preferences.doubleSpacePeriodEnabled"
 
-        static let recordInKeyboard = "keyboard.preferences.recordInKeyboard"
         static let slideToTypeEnabled = "keyboard.preferences.slideToTypeEnabled"
 
         static let all = [
-            recordInKeyboard,
             slideToTypeEnabled,
             alternateSymbolsEnabled,
             alternateHoldDelayMilliseconds,
@@ -156,8 +151,7 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
                 slideToTypeEnabled: bool(
                     forKey: Key.slideToTypeEnabled,
                     fallback: fallback.slideToTypeEnabled
-                ),
-                recordInKeyboard: bool(forKey: Key.recordInKeyboard, fallback: fallback.recordInKeyboard)
+                )
             )
         }
         nonmutating set {
@@ -169,8 +163,7 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
                 keyPreviewsEnabled: newValue.keyPreviewsEnabled,
                 hapticsEnabled: newValue.hapticsEnabled,
                 doubleSpacePeriodEnabled: newValue.doubleSpacePeriodEnabled,
-                slideToTypeEnabled: newValue.slideToTypeEnabled,
-                recordInKeyboard: newValue.recordInKeyboard
+                slideToTypeEnabled: newValue.slideToTypeEnabled
             )
             defaults?.set(normalized.alternateSymbolsEnabled, forKey: Key.alternateSymbolsEnabled)
             defaults?.set(
@@ -182,7 +175,6 @@ struct SharedKeyboardPreferencesStore: @unchecked Sendable {
             defaults?.set(normalized.keyPreviewsEnabled, forKey: Key.keyPreviewsEnabled)
             defaults?.set(normalized.hapticsEnabled, forKey: Key.hapticsEnabled)
             defaults?.set(normalized.doubleSpacePeriodEnabled, forKey: Key.doubleSpacePeriodEnabled)
-            defaults?.set(normalized.recordInKeyboard, forKey: Key.recordInKeyboard)
             defaults?.set(normalized.slideToTypeEnabled, forKey: Key.slideToTypeEnabled)
         }
     }

@@ -193,13 +193,8 @@ struct MobileContentView: View {
                 .font(.headline)
 
             setupRow(1, "Add Scribe Keyboard", "Settings → General → Keyboard → Keyboards")
-            setupRow(2, "Allow Full Access", "Required for keyboard dictation and sharing results privately with Scribe")
-            setupRow(3, "Enable Keyboard Dictation", "Grant microphone and speech access in Keyboard Settings, then tap Dictate in any app")
-
-            NavigationLink("Keyboard Dictation Settings") {
-                KeyboardSettingsView()
-                    .onAppear { coordinator.endFlowSession() }
-            }
+            setupRow(2, "Allow Full Access", "Required only for private app-to-keyboard handoff")
+            setupRow(3, "Tap Dictate", "The first tap opens Scribe to start a session; after that, dictate anywhere without leaving your app")
 
             Button("Open Scribe Settings") {
                 guard let url = URL(string: UIApplication.openSettingsURLString) else { return }

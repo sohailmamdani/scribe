@@ -35,8 +35,6 @@
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Scribe uses on-device speech recognition to dictate directly from the keyboard. Your audio stays on your device.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Scribe records only while you dictate and transcribes your voice privately on this device.</string>
 	<key>UIApplicationSceneManifest</key>

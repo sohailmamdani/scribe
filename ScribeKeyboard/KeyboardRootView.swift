@@ -34,7 +34,7 @@ struct KeyboardRootView: View {
 
     @Environment(\.openURL) private var openURL
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @ObservedObject var state: KeyboardDictationState
+    @StateObject private var state = KeyboardDictationState()
     @StateObject private var deleteRepeater = KeyRepeatEngine()
     @StateObject private var inputQueue = KeyboardInputQueue()
     @StateObject private var touchSequence = KeyboardTouchSequence()
@@ -192,7 +192,7 @@ struct KeyboardRootView: View {
     private var listeningPanel: some View {
         VStack(spacing: 0) {
             HStack {
-                if state.phase == .recording || state.isDirect {
+                if state.phase == .recording {
                     Button {
                         state.cancelDictation()
                     } label: {
@@ -222,15 +222,10 @@ struct KeyboardRootView: View {
                 Text("Listening")
                     .font(.title3.weight(.semibold))
                     .padding(.top, 14)
-                Text(state.isDirect ? "Apple Speech · on-device" : "Whisper · on-device")
+                Text("On-device · private")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, 2)
-                if state.isDirect {
-                    Text("Up to 55 seconds per dictation")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             } else {
                 ProgressView()
                     .controlSize(.large)
@@ -1685,25 +1680,14 @@ struct KeyboardRootView: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer()
-                if state.isDirect {
-                    Button("Cancel") { state.cancelDictation() }.font(.caption.bold())
-                } else if state.phase == .transcribing {
+                if state.phase == .transcribing {
                     Image(systemName: "sparkles").foregroundStyle(.indigo)
                 }
             case .failed:
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(state.message).font(.caption).lineLimit(2)
                 Spacer()
-                VStack(spacing: 6) {
-                    if documentState.preferences.recordInKeyboard && DirectKeyboardDictation.needsPermission {
-                        Button("Set Up") { openKeyboardSetup() }
-                    } else {
-                        Button("Retry") { retryOrBeginDictation() }
-                    }
-                    if documentState.hasFullAccess && documentState.preferences.recordInKeyboard {
-                        Button("Use Whisper") { beginWhisperDictation() }
-                    }
-                }.font(.caption.bold())
+                Button("Retry") { retryOrBeginDictation() }.font(.caption.bold())
             case .idle, .completed:
                 if let appliedCorrection {
                     Button { undoAutocorrection() } label: {
@@ -1755,8 +1739,7 @@ struct KeyboardRootView: View {
                         .font(.caption)
                         .foregroundStyle(.green)
                     Text(documentState.hasFullAccess
-                         ? (documentState.preferences.recordInKeyboard ? "On-device dictation"
-                            : (state.sessionAlive ? "Whisper session live" : "Whisper dictation"))
+                         ? (state.sessionAlive ? "Session live — instant dictation" : "On-device dictation")
                          : "Full Access required")
                         .font(.subheadline.weight(.medium))
                     Spacer()
@@ -1808,23 +1791,6 @@ struct KeyboardRootView: View {
         lastInsertedText = nil
         appliedCorrection = nil
         correctionCandidates = []
-        if documentState.preferences.recordInKeyboard {
-            state.beginDirect(language: inputLanguage())
-            return
-        }
-        beginWhisperDictation()
-    }
-
-    private func openKeyboardSetup() {
-        guard let url = URL(string: "scribe://keyboard-setup") else { return }
-        openURL(url) { accepted in
-            guard !accepted else { return }
-            openContainingApp(url) { _ in }
-        }
-    }
-
-    private func beginWhisperDictation() {
-        guard documentState.hasFullAccess else { state.showFullAccessError(); return }
         let sessionWasAlive = state.sessionAlive
         guard state.beginStart() else { return }
         wakeScribeIfNeeded(sessionWasAlive: sessionWasAlive)
@@ -1972,10 +1938,6 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     /// an explicit "Insert dictation" action.
     @Published private(set) var recoverableTranscriptAvailable = false
 
-    let direct = DirectKeyboardDictation()
-    @Published private(set) var isDirect = false
-    private var directDocumentID: String?
-    private let directResults = KeyboardDictationResultStore()
     private let store = SharedDictationStore()
     private var timer: Timer?
     private var onTranscript: ((String) -> Void)?
@@ -2016,48 +1978,8 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     }
 
     func stop() {
-        if isDirect {
-            direct.cancel()
-            isDirect = false
-            localError = nil
-            phase = .idle
-        }
         timer?.invalidate()
         timer = nil
-    }
-
-    func beginDirect(language: String) {
-        guard !isDirect else { return }
-        currentRequestID = nil
-        currentRequestIssuedAt = nil
-        localError = nil
-        retryAvailable = false
-        recoverableTranscriptAvailable = false
-        directDocumentID = clientDocumentID()
-        isDirect = true
-        direct.onState = { [weak self] phase, message in
-            guard let self else { return }
-            self.phase = phase
-            self.message = message
-            if phase == .failed {
-                self.isDirect = false
-                self.localError = message
-            }
-        }
-        direct.onLevel = { [weak self] in self?.audioLevel = $0 }
-        direct.onTranscript = { [weak self] text in
-            guard let self else { return }
-            let result = self.directResults.save(text, documentID: self.directDocumentID)
-            self.isDirect = false
-            if result.canInsertAutomatically(documentID: self.clientDocumentID(), hostIsActive: self.hostIsActive()) {
-                self.directResults.consume(result.id)
-                self.deliver(text)
-            } else {
-                self.phase = .idle
-                self.recoverableTranscriptAvailable = true
-            }
-        }
-        direct.start(language: language)
     }
 
     @discardableResult
@@ -2093,13 +2015,6 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     }
 
     func cancelDictation() {
-        if isDirect {
-            direct.cancel()
-            isDirect = false
-            phase = .idle
-            message = ""
-            return
-        }
         _ = beginRequest(.cancel, initialPhase: .idle, message: "")
         currentRequestID = nil
         currentRequestIssuedAt = nil
@@ -2108,7 +2023,6 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     }
 
     func stopRecording() {
-        if isDirect { direct.finish(); return }
         _ = beginRequest(.stop, initialPhase: .transcribing, message: "Polishing your words…")
     }
 
@@ -2119,12 +2033,6 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     }
 
     private func refresh() {
-        if isDirect { return }
-        if directResults.pending != nil, hostIsActive(), localError == nil, currentRequestID == nil {
-            phase = .idle
-            recoverableTranscriptAvailable = true
-            return
-        }
         guard store.isAvailable else {
             phase = .failed
             message = "Scribe’s shared container is unavailable. Reopen Scribe and try again."
@@ -2243,12 +2151,6 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     /// The explicit path for a transcript the automatic rules would not touch.
     /// The user's tap is the proof of intent the document match could not give.
     func insertRecoveredTranscript() {
-        guard hostIsActive() else { return }
-        if let result = directResults.pending {
-            directResults.consume(result.id)
-            deliver(result.text)
-            return
-        }
         guard let claimed = store.claimTranscript(for: store.status.requestID) else {
             recoverableTranscriptAvailable = false
             return
@@ -2259,11 +2161,6 @@ final class KeyboardDictationState: NSObject, ObservableObject {
     /// Dismisses a recoverable transcript without inserting it, consuming the
     /// result so it stops following the user from app to app.
     func discardRecoveredTranscript() {
-        if let result = directResults.pending {
-            directResults.consume(result.id)
-            recoverableTranscriptAvailable = false
-            return
-        }
         _ = store.claimTranscript(for: store.status.requestID)
         recoverableTranscriptAvailable = false
     }
