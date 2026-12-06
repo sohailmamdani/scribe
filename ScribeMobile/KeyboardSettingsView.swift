@@ -102,7 +102,7 @@ struct KeyboardSettingsView: View {
                 Text("Direct dictation · Preview")
             } footer: {
                 if preferences.transcriptionProvider == .openAI {
-                    Text("Sends recordings through your Scribe service to OpenAI for transcription. Internet, microphone, and keyboard Full Access required. Audio is not stored by the Scribe server; transcripts are retained there for about 24 hours so Retry can recover a completed result. Record up to 60 seconds and keep the keyboard open. No app switch or Mac required. Local Whisper remains available from the keyboard’s retry menu.")
+                    Text("Sends recordings through your Scribe service to OpenAI for transcription. Connect Tailscale on your iPhone; internet, microphone, and keyboard Full Access are required. Audio is not stored by the Scribe server; transcripts are retained there for about 24 hours so Retry can recover a completed result. Record up to 60 seconds and keep the keyboard open. The re server must be online. No app switch required. Local Whisper remains available from the keyboard’s retry menu.")
                 } else {
                     Text("Uses Whisper Base entirely on your iPhone, with no app switch. One-time 60 MB download; microphone and keyboard Full Access required. Record up to 60 seconds and keep the keyboard open while it transcribes. Base is less accurate than Large-v3; turn this off to use Scribe’s existing Large-v3 session flow.")
                 }

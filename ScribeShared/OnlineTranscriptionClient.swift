@@ -2,7 +2,7 @@ import Foundation
 
 /// Wire protocol shared by setup and the keyboard. The OpenAI key is only on the gateway.
 nonisolated struct OnlineTranscriptionClient: Sendable {
-    nonisolated static let baseURL = URL(string: "https://myarchive.ai/scribe/v1")!
+    nonisolated static let baseURL = URL(string: "https://re.tail31901a.ts.net/scribe/v1")!
     nonisolated static let maximumBytes = 16_000 * 2 * 60
     let session: URLSession
 

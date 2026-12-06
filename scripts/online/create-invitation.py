@@ -12,22 +12,24 @@ def issue(host, identity):
     # This operator CLI writes the service state. Stop it briefly; refuse to interrupt a paid call.
     remote = r'''
 import json, pathlib, subprocess, sys
-p = pathlib.Path('/var/lib/scribe-transcription/state.json')
+home = pathlib.Path.home()
+p = home/'.local/share/scribe-transcription/state.json'
 s = json.loads(p.read_text())
 if any(j['status'] == 'processing' for j in s['jobs'].values()):
     raise SystemExit('A transcription is active. Retry invitation creation after it finishes.')
-subprocess.run(['systemctl', 'stop', 'scribe-transcription'], check=True)
+subprocess.run(['systemctl', '--user', 'stop', 'scribe-transcription'], check=True)
 try:
     # Check again after stop so a request racing the first check is not silently replayed.
     s = json.loads(p.read_text())
     if any(j['status'] == 'processing' for j in s['jobs'].values()):
         raise SystemExit('A transcription started during setup. Service restarted; retry later.')
-    r = subprocess.run(['runuser', '-u', 'scribe-transcription', '--', '/opt/scribe-transcription/scribe-transcription', '-invite'], capture_output=True, text=True, check=True)
+    r = subprocess.run([str(home/'.local/lib/scribe-transcription/scribe-transcription'), '-config', str(home/'.config/scribe-transcription/config.json'), '-invite'], capture_output=True, text=True, check=True)
     sys.stdout.write(r.stdout)
 finally:
-    subprocess.run(['systemctl', 'start', 'scribe-transcription'], check=True)
+    subprocess.run(['systemctl', '--user', 'start', 'scribe-transcription'], check=True)
 '''
-    result = subprocess.run(['ssh', '-i', str(identity), host, 'python3 -'], input=remote,
+    ssh = ['ssh'] + (['-i', str(identity)] if identity else [])
+    result = subprocess.run(ssh + [host, 'python3 -'], input=remote,
                             capture_output=True, text=True)
     if result.returncode:
         raise SystemExit('Invitation creation failed. Check service status; no code was displayed.')
@@ -39,8 +41,8 @@ finally:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--host', default='root@myarchive.ai')
-    parser.add_argument('--identity', type=Path, default=Path.home()/'.ssh/hostinger')
+    parser.add_argument('--host', default='re')
+    parser.add_argument('--identity', type=Path)
     parser.add_argument('--output', type=Path, default=Path.home()/'.local/share/scribe/online-setup.html')
     args = parser.parse_args()
     code = issue(args.host, args.identity)
@@ -49,7 +51,7 @@ def main():
                         capture_output=True, check=True).stdout
     page = '''<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Connect Scribe online dictation</title><style>body{font:18px system-ui;max-width:620px;margin:40px auto;padding:24px;line-height:1.5}img{width:320px;max-width:100%;image-rendering:pixelated}code{display:block;overflow-wrap:anywhere;padding:12px;background:#eee}a{color:#4541c7}</style>
-<h1>Connect your iPhone</h1><p>Install Scribe build 69 or newer. Scan this QR code with your iPhone Camera, open Scribe, then tap <b>Connect and enable online dictation</b>.</p>
+<h1>Connect your iPhone</h1><p>Install Scribe build 70 or newer and connect Tailscale on your iPhone. Scan this QR code with your iPhone Camera, open Scribe, then tap <b>Connect and enable online dictation</b>.</p>
 <img alt="Private one-time setup QR" src="data:image/png;base64,''' + base64.b64encode(qr).decode() + '''">
 <p><a href="''' + html.escape(url, quote=True) + '''">Open setup in Scribe on this device</a></p>
 <p>Or paste this code into Scribe → Keyboard Settings → OpenAI · Online:</p><code>''' + code + '''</code>

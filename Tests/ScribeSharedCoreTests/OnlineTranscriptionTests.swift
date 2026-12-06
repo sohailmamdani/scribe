@@ -13,7 +13,7 @@ final class OnlineTranscriptionTests: XCTestCase, @unchecked Sendable {
     func testUploadUsesGatewayAndStableRecordingID() async throws {
         let recordingID = UUID(), retryID = UUID()
         let service = client { request in
-            XCTAssertEqual(request.url?.host, "myarchive.ai")
+            XCTAssertEqual(request.url?.host, "re.tail31901a.ts.net")
             XCTAssertEqual(request.url?.path, "/scribe/v1/transcriptions")
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer device-token")
